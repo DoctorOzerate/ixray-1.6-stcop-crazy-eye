@@ -17,6 +17,7 @@ class CUITaskWnd;
 class CUIFactionWarWnd;
 class CUIRankingWnd;
 class CUILogsWnd;
+class CUIEncyclopediaWnd;
 class CUIAnimatedStatic;
 class UIHint;
 class CMapSpot;
@@ -40,6 +41,8 @@ protected:
 	// Текущий активный диалог
 	CUIWindow*				m_pActiveDialog;
 	shared_str				m_sActiveSection;
+	float					m_tab_layout_left;
+	float					m_tab_layout_right;
 
 	UIHint*					m_hint_wnd;
 
@@ -52,6 +55,7 @@ public:
 	CUIFactionWarWnd*		pUIFactionWarWnd;
 	CUIRankingWnd*			pUIRankingWnd;
 	CUILogsWnd*				pUILogsWnd;
+	CUIEncyclopediaWnd*		pUIEncyclopediaWnd;
 	CUIPdaContactsWnd*		UIPdaContactsWnd;
 
 	CMapSpot*				pSelectedMapSpot;
@@ -78,6 +82,10 @@ public:
 
 			void			SetActiveCaption	();
 			void			SetCaption			(LPCSTR text);
+			void			UpdateEncyclopediaTabVisibility();
+			void			InitTabLayoutMetrics();
+			void			RearrangeVisibleTabs();
+			void			UpdateEncyclopediaBackground();
 			void			Show_SecondTaskWnd	(bool status);
 			void			Show_MapLegendWnd	(bool status);
 

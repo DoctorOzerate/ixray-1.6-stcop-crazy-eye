@@ -71,6 +71,7 @@ void CUIGameCustom::OnFrame()
 	PROF_EVENT("CUIGameCustom::OnFrame");
 
 	CDialogHolder::OnFrame();
+	if (m_PdaMenu) m_PdaMenu->UpdateEncyclopediaBackground();
 
 	xrCriticalSectionGuard guard(ui_lock);
 

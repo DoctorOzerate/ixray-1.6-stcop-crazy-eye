@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include <d3d11_1.h>
+#include <d3d11_4.h>
 #include "ICore_GPU.h"
 #include <renderdoc/api/app/renderdoc_app.h>
 
@@ -222,6 +223,16 @@ bool CreateD3D11()
 				infoQueue->SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY_WARNING, true);
 				infoQueue->SetBreakOnID(D3D11_MESSAGE_ID_DEVICE_DRAW_RENDERTARGETVIEW_NOT_SET, false);
 			}
+		}
+
+		// Асинхронный loading screen: main рисует UI, worker грузит ресурсы.
+		// Делаем immediate context потокобезопасным (внутренняя критическая секция D3D11).
+		ID3D11Multithread* multithread = nullptr;
+		if (SUCCEEDED(((ID3D11Device*)HWRenderDevice)->QueryInterface(__uuidof(ID3D11Multithread), (void**)&multithread)))
+		{
+			multithread->SetMultithreadProtected(TRUE);
+			multithread->Release();
+			Msg("* [ASYNC] D3D11 multithread protection enabled");
 		}
 	}
 	//else

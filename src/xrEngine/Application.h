@@ -55,6 +55,7 @@ public:
 	virtual void			load_draw_internal();
 	void SetLoadingScreen(ILoadingScreen* newScreen);
 	virtual void DestroyLoadingScreen();
+	ILoadingScreen* GetLoadingScreen() { return loadingScreen; }
 };
 
 extern ENGINE_API CApplication* pApp;

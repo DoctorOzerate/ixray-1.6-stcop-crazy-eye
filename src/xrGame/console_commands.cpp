@@ -2826,6 +2826,11 @@ void CCC_RegisterCommands()
 
 	CMD4(CCC_Float, "g_bobbing_factor", &g_bobbing_factor, 0.3f, 1.0f);
 
+	extern int g_booster_layout_direction;
+	extern int g_booster_layout_test_count;
+	CMD4(CCC_Integer, "booster_layout", &g_booster_layout_direction, 0, 3);
+	CMD4(CCC_Integer, "booster_layout_test", &g_booster_layout_test_count, 0, 8);
+
 	//	CMD4(CCC_Integer,	"hud_old_style",			&g_old_style_ui_hud, 0, 1);
 
 #ifdef DEBUG

@@ -41,6 +41,7 @@ private:
 	char						old_mouseState[COUNT_MOUSE_BUTTONS] = {};
 	char						old_KBState[COUNT_KB_BUTTONS] = {};
 	char						old_GPState[COUNT_GP_BUTTONS] = {};
+	bool						loading_screen_key_consumed[COUNT_KB_BUTTONS] = {};
 
 	Fvector2 LeftAxis = { 0, 0 };
 	Fvector2 RightAxis = { 0, 0 };
@@ -74,6 +75,8 @@ public:
 	BOOL						iGetAsyncKeyState			( int dik );
 	BOOL						iGetAsyncBtnState			( int btn );
 	void						iGetLastMouseDelta			( Ivector2& p );
+	// Обработка ввода loading screen в async-ветке (CInput::OnFrame там не вызывается).
+	void						LoadingScreenUpdate			();
 
 	CInput						( BOOL bExclusive = true, int deviceForInit = default_key);
 	~CInput						( );

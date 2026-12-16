@@ -3,6 +3,8 @@
 
 #include "xr_input.h"
 #include "IInputReceiver.h"
+#include "Application.h"
+#include "ILoadingScreen.h"
 
 CInput *	pInput	= nullptr;
 IInputReceiver		dummyController;
@@ -246,18 +248,29 @@ void CInput::KeyboardUpdate()
 			old_KBState[i] = KBState[i];
 			if (Pressed)
 			{
-				cbStack.back()->IR_OnKeyboardPress((int)i);
+				bool loading_handled = false;
+				if (pApp)
+				{
+					if (ILoadingScreen* loading = pApp->GetLoadingScreen())
+						loading_handled = loading->HandleTipKeyPress((int)i);
+				}
+				loading_screen_key_consumed[i] = loading_handled;
+				if (!loading_handled)
+					cbStack.back()->IR_OnKeyboardPress((int)i);
 			}
 			else
 			{
-				cbStack.back()->IR_OnKeyboardRelease((int)i);
+				if (loading_screen_key_consumed[i])
+					loading_screen_key_consumed[i] = false;
+				else
+					cbStack.back()->IR_OnKeyboardRelease((int)i);
 			}
 		}
 	}
 
 	for (int i = 0; i < COUNT_KB_BUTTONS; i++)
 	{
-		if (KBState[i])
+		if (KBState[i] && !loading_screen_key_consumed[i])
 		{
 			cbStack.back()->IR_OnKeyboardHold((int)i);
 		}
@@ -414,6 +427,33 @@ void CInput::MouseUpdate( )
 	if (Device.dwPrecacheFrame)
 		return;
 
+	ILoadingScreen* loading = pApp ? pApp->GetLoadingScreen() : nullptr;
+	if (loading)
+	{
+		if (mouseMoved)
+			loading->UpdateTipCursor(offs[0], offs[1]);
+
+		for (size_t i = 0; i < COUNT_MOUSE_BUTTONS; i++) {
+			bool Pressed = !!mouseState[i];
+			if (mouseState[i] != old_mouseState[i]) {
+				if (Pressed) {
+					// Клик по кнопке совета — не «любая клавиша»: не отдаём его
+					// CUISequencer, иначе loading screen закроется.
+					if (!loading->HandleTipMousePress((int)i) && !cbStack.empty())
+						cbStack.back()->IR_OnMousePress((int)i);
+				} else if (!cbStack.empty()) {
+					cbStack.back()->IR_OnMouseRelease((int)i);
+				}
+			}
+		}
+
+		std::memcpy(old_mouseState, mouseState, sizeof(mouseState));
+		offs[0] = offs[1] = offs[2] = 0;
+		mouseMoved = false;
+		mouseScrolled = false;
+		return;
+	}
+
 	for (size_t i = 0; i < COUNT_MOUSE_BUTTONS; i++) {
 		bool Pressed = !!mouseState[i];
 		if (mouseState[i] != old_mouseState[i]) {
@@ -443,6 +483,46 @@ void CInput::MouseUpdate( )
 
 	std::memcpy(old_mouseState, mouseState, sizeof(mouseState));
 	offs[0] = offs[1] = offs[2] = 0;
+}
+
+void CInput::LoadingScreenUpdate()
+{
+	if (!pApp)
+		return;
+	ILoadingScreen* loading = pApp->GetLoadingScreen();
+	if (!loading)
+		return;
+
+	if (mouseMoved)
+		loading->UpdateTipCursor(offs[0], offs[1]);
+	mouseMoved = false;
+	mouseScrolled = false;
+	offs[0] = offs[1] = offs[2] = 0;
+
+	// В async-ветке CInput::OnFrame не вызывается, поэтому клики мыши
+	// обрабатываем сами и поглощаем их: иначе накопленный клик сработает
+	// как «любая клавиша» после возобновления обычного цикла.
+	for (size_t i = 0; i < COUNT_MOUSE_BUTTONS; i++) {
+		bool Pressed = !!mouseState[i];
+		if (mouseState[i] != old_mouseState[i]) {
+			if (Pressed)
+				loading->HandleTipMousePress((int)i);
+			old_mouseState[i] = mouseState[i];
+		}
+	}
+
+	const int tipKeys[] = { SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT };
+	for (const int dik : tipKeys) {
+		if (KBState[dik] != old_KBState[dik]) {
+			if (KBState[dik]) {
+				loading->HandleTipKeyPress(dik);
+				loading_screen_key_consumed[dik] = true;
+			} else {
+				loading_screen_key_consumed[dik] = false;
+			}
+			old_KBState[dik] = KBState[dik];
+		}
+	}
 }
 
 #pragma warning(pop)

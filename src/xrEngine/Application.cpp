@@ -173,6 +173,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 }
 
 static	CTimer	phase_timer;
+extern thread_local bool g_loading_worker_thread;
 extern	ENGINE_API BOOL			g_appLoaded = FALSE;
 
 void CApplication::LoadBegin()
@@ -212,6 +213,9 @@ void CApplication::DestroyLoadingScreen() { xr_delete(loadingScreen); }
 
 void CApplication::LoadDraw()
 {
+	// Асинхронная загрузка: тяжёлая очередь исполняется в worker-потоке,
+	// а кадры loading screen рисует только главный поток.
+	if (g_loading_worker_thread)		return;
 	if (g_appLoaded)				return;
 	Device.dwFrame += 1;
 

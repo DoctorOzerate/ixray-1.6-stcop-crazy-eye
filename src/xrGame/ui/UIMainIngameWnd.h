@@ -46,6 +46,12 @@ public:
 	CUIStatic*			m_ind_boost_power;
 	CUIStatic*			m_ind_boost_rad;
 
+	// Auto-layout for visible HUD booster icons (no empty-slot gaps).
+	xr_vector<CUIStatic*>	m_booster_icons;
+	xr_vector<Fvector2>		m_booster_icon_pos;
+	xr_vector<Fvector2>		m_booster_icon_size;
+	xr_vector<Fvector2>		m_booster_text_offset;
+
 	CUIStatic*			m_ind_weapon_broken;
 	CUIStatic*			m_ind_helmet_broken;
 	CUIStatic*			m_ind_outfit_broken;
@@ -146,6 +152,8 @@ public:
 	void				ReceiveNews						(GAME_NEWS_DATA* news);
 	void				UpdateMainIndicators			();
 	void				UpdateBoosterIndicators			(const xr_map<EBoostParams, SBooster> influences);
+	void				RegisterBoosterIcon				(CUIStatic* icon);
+	void				ArrangeBoosterIcons				();
 
 	void				SetActiveVoiceIcon				(bool active);
 	void				SetVoiceDistance				(u8 distance);
