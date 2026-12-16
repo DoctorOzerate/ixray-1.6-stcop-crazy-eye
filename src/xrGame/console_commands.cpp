@@ -3054,6 +3054,11 @@ void CCC_RegisterCommands()
 
 	CMD4(CCC_Float, "g_bobbing_factor", &g_bobbing_factor, 0.f, 1.0f);
 
+	extern int g_booster_layout_direction;
+	extern int g_booster_layout_test_count;
+	CMD4(CCC_Integer, "booster_layout", &g_booster_layout_direction, 0, 3);
+	CMD4(CCC_Integer, "booster_layout_test", &g_booster_layout_test_count, 0, 8);
+
 #ifdef DEBUG
 	CMD4(CCC_Float, "ai_smart_cover_animation_speed_factor", &g_smart_cover_animation_speed_factor, .1f, 10.f);
 	CMD4(CCC_Float, "air_resistance_epsilon", &air_resistance_epsilon, .0f, 1.f);

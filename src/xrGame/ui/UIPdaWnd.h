@@ -60,6 +60,8 @@ protected:
 	shared_str				m_sActiveSection;
 	xr_vector<Fvector2>		m_sign_places_main;
 	xr_vector<pda_section::part> m_updateBadgeSections;
+	float					m_tab_layout_left = 0.0f;
+	float					m_tab_layout_right = 0.0f;
 
 	UIHint*					m_hint_wnd;
 
@@ -123,6 +125,10 @@ public:
 
 			void			SetActiveCaption	();
 			void			SetCaption			(const char* text);
+			void			UpdateEncyclopediaTabVisibility();
+			void			InitTabLayoutMetrics();
+			void			RearrangeVisibleTabs();
+			void			UpdateEncyclopediaBackground();
 			void			Show_SecondTaskWnd	(bool status);
 			void			Show_MapLegendWnd	(bool status);
 

@@ -54,6 +54,7 @@ public:
 	virtual void OnFrame();
 	virtual void load_draw_internal();
 	void SetLoadingScreen(ILoadingScreen* newScreen);
+	ILoadingScreen* GetLoadingScreen() { return GLoadingScreen; }
 	virtual void DestroyLoadingScreen();
 };
 

@@ -88,6 +88,7 @@ private:
 	char						old_mouseState[COUNT_MOUSE_BUTTONS] = {};
 	char						old_KBState[COUNT_KB_BUTTONS] = {};
 	char						old_GPState[COUNT_GP_BUTTONS] = {};
+	bool						loading_screen_key_consumed[COUNT_KB_BUTTONS] = {};
 	bool						controllerMode = false;
 	bool						touchpadMode = false;
 	shared_str GamepadTypeName = "xbox1";
@@ -136,6 +137,8 @@ public:
 	bool						iGetAsyncKeyState			( int dik );
 	bool						iGetAsyncBtnState			( int btn );
 	void						iGetLastMouseDelta			( Ivector2& p );
+	// Обработка ввода loading screen в async-ветке (CInput::OnFrame там не вызывается).
+	void						LoadingScreenUpdate			();
 
 	CInput						( bool bExclusive = true, int deviceForInit = default_key);
 	virtual ~CInput				( );

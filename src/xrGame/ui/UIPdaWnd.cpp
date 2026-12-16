@@ -314,6 +314,7 @@ void CUIPdaWnd::Init()
 	tabControlParent->AttachChild	(UITabControl);
 	CUIXmlInit::InitTabControl		(uiXml, "tab", 0, UITabControl);
 	UITabControl->SetMessageTarget	(this);
+	InitTabLayoutMetrics();
 
 	for (u32 i = 0; i < UITabControl->GetTabsCount(); i++)
 	{
@@ -378,10 +379,11 @@ void CUIPdaWnd::Init()
 		pUILogsWnd->SetUiSounds(&m_uiSounds);
 		pUILogsWnd->Init();
 	}
-	if (tabPresentLambda(PdaSectionId::Encyclopedia) && !pUIEncyclopediaWnd)
+	if (CUIEncyclopediaWnd::IsEnabledInConfig() && !pUIEncyclopediaWnd)
 	{
 		pUIEncyclopediaWnd = new CUIEncyclopediaWnd();
-		pUIEncyclopediaWnd->Init();
+		pUIEncyclopediaWnd->Init(this);
+		UpdateEncyclopediaTabVisibility();
 	}
 	if (tabPresentLambda(PdaSectionId::ActorStatistic) && !pUIActorInfoWnd)
 	{
@@ -433,6 +435,7 @@ void CUIPdaWnd::Init()
 			RearrangeTabButtons(UITabControl);
 		}
 	}
+	RearrangeVisibleTabs();
 }
 
 void CUIPdaWnd::SendMessage(CUIWindow* pWnd, s16 msg, void* pData)
@@ -470,6 +473,7 @@ void CUIPdaWnd::Show(bool status)
 	inherited::Show						(status);
 	if(status)
 	{
+		UpdateEncyclopediaTabVisibility();
 		UI().GetUICursor().m_static->SetWidth(UI().GetUICursor().m_width_initial * CHudPdaAnimator::GetPDAScreen_kx());
 		InventoryUtilities::SendInfoToActor	(PdaActorInfo::Show);
 		UpdateLocationName();
@@ -584,6 +588,7 @@ void CUIPdaWnd::SetCaptionWithOptionalLocation(const char* baseText)
 
 void CUIPdaWnd::Update()
 {
+	UpdateEncyclopediaTabVisibility();
 	inherited::Update();
 	if (m_pActiveDialog)
 		m_pActiveDialog->Update();
@@ -828,6 +833,98 @@ void CUIPdaWnd::SetActiveCaption()
 			SetCaptionWithOptionalLocation(buf);
 			return;
 		}
+	}
+}
+
+void CUIPdaWnd::UpdateEncyclopediaTabVisibility()
+{
+	if (!UITabControl) return;
+	CUITabButton* enc_btn = UITabControl->GetButtonById("eptEncyclopedia");
+	if (!enc_btn) return;
+
+	bool should_show = (pUIEncyclopediaWnd != nullptr) && CUIEncyclopediaWnd::IsTabVisibleNow();
+	bool is_shown = enc_btn->IsShown();
+	if (should_show == is_shown)
+	{
+		if (should_show && !enc_btn->IsEnabled()) enc_btn->Enable(true);
+		return;
+	}
+
+	if (should_show)
+	{
+		enc_btn->Show(true);
+		enc_btn->Enable(true);
+		Msg("[ENCYCLOPEDIA] tab revealed (appear_by_info)");
+	}
+	else
+	{
+		enc_btn->Enable(false);
+		enc_btn->Show(false);
+	}
+	RearrangeVisibleTabs();
+}
+
+void CUIPdaWnd::InitTabLayoutMetrics()
+{
+	m_tab_layout_left = 0.0f;
+	m_tab_layout_right = 0.0f;
+	if (!UITabControl) return;
+	TABS_VECTOR* vec = UITabControl->GetButtonsVector();
+	if (!vec || vec->empty()) return;
+	bool first = true;
+	for (CUITabButton* b : *vec)
+	{
+		if (!b) continue;
+		Fvector2 p = b->GetWndPos();
+		Fvector2 s = b->GetWndSize();
+		if (first)
+		{
+			m_tab_layout_left = p.x;
+			m_tab_layout_right = p.x + s.x;
+			first = false;
+		}
+		else
+		{
+			if (p.x < m_tab_layout_left) m_tab_layout_left = p.x;
+			if (p.x + s.x > m_tab_layout_right) m_tab_layout_right = p.x + s.x;
+		}
+	}
+}
+
+void CUIPdaWnd::RearrangeVisibleTabs()
+{
+	if (!UITabControl) return;
+	TABS_VECTOR* vec = UITabControl->GetButtonsVector();
+	if (!vec || vec->empty()) return;
+	if (m_tab_layout_right <= m_tab_layout_left) InitTabLayoutMetrics();
+	float span = m_tab_layout_right - m_tab_layout_left;
+	if (span <= 0.0f) return;
+
+	std::vector<CUITabButton*> visible;
+	for (CUITabButton* b : *vec)
+		if (b && b->IsShown()) visible.push_back(b);
+	if (visible.empty()) return;
+
+	// Original buttons overlap by ~14% of width (angled button texture).
+	// Stretch the visible buttons over the whole tab area.
+	const float overlap_ratio = 0.141f;
+	const int count = (int)visible.size();
+	float width = span / ((float)count - overlap_ratio * (float)(count - 1));
+	float step = width * (1.0f - overlap_ratio);
+	for (int i = 0; i < count; ++i)
+	{
+		CUITabButton* b = visible[i];
+		b->SetWndPos(Fvector2().set(m_tab_layout_left + step * (float)i, b->GetWndPos().y));
+		b->SetWidth(width);
+	}
+}
+
+void CUIPdaWnd::UpdateEncyclopediaBackground()
+{
+	if (pUIEncyclopediaWnd)
+	{
+		pUIEncyclopediaWnd->UpdateBackground();
+		UpdateEncyclopediaTabVisibility();
 	}
 }
 

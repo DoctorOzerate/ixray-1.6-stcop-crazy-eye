@@ -9,6 +9,7 @@
 #include "ILoadingScreen.h"
 
 ENGINE_API bool g_appLoaded = false;
+extern thread_local bool g_loading_worker_thread;
 
 struct _SoundProcessor :
 	public pureFrame
@@ -221,6 +222,9 @@ void CEngineApp::DestroyLoadingScreen() { xr_delete(GLoadingScreen); }
 
 void CEngineApp::LoadDraw()
 {
+	// Асинхронная загрузка: тяжёлая очередь исполняется в worker-потоке,
+	// а кадры loading screen рисует только главный поток.
+	if (g_loading_worker_thread)		return;
 	if (g_appLoaded)				return;
 	Device.dwFrame += 1;
 

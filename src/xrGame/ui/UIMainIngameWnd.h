@@ -57,6 +57,12 @@ public:
 	CUIStatic* m_ind_boost_power;
 	CUIStatic* m_ind_boost_rad;
 
+	// Auto-layout for visible HUD booster icons (no empty-slot gaps).
+	xr_vector<CUIStatic*>	m_booster_icons;
+	xr_vector<Fvector2>		m_booster_icon_pos;
+	xr_vector<Fvector2>		m_booster_icon_size;
+	xr_vector<Fvector2>		m_booster_text_offset;
+
 	CUIStatic* m_ind_weapon_broken;
 	CUIStatic* m_ind_helmet_broken;
 	CUIStatic* m_ind_outfit_broken;
@@ -241,6 +247,8 @@ public:
 
 protected:
 	void				UpdateBoosterIndicators(const CEntityCondition::BOOSTER_MAP& influences);
+	void				RegisterBoosterIcon(CUIStatic* icon);
+	void				ArrangeBoosterIcons();
 	void				UpdateQuickSlots();
 	void				SetWarningIconColorUI(CUIStatic* s, const u32 cl);
 	void				InitFlashingIcons(CUIXml* node);

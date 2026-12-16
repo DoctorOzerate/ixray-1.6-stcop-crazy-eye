@@ -1,78 +1,88 @@
-//=============================================================================
-//  Filename:   UIEncyclopediaWnd.h
-//	Created by Roman E. Marchenko, vortex@gsc-game.kiev.ua
-//	Copyright 2004. GSC Game World
-//	---------------------------------------------------------------------------
-//  Encyclopedia window
-//=============================================================================
-
 #pragma once
 
 #include "../../xrUI/Widgets/UIWindow.h"
-#include "../encyclopedia_article_defs.h"
+#include <string>
 
-class CEncyclopediaArticle;
-class CUIFrameWindow;
-class CUIFrameLineWnd;
-class CUIAnimatedStatic;
-class CUIStatic;
-class CUIListWnd;
-class CUIScrollView;
-class CUITreeViewItem;
+class CUIPdaWnd;
 class CUIGamepadLegend;
-class CUIEncyclopediaCatalogWnd;
+class CUIListBox;
+class CUIScrollView;
+class CUIStatic;
+class CUIStatic;
+class CUIEditBox;
+class CUI3tButton;
+class CUICheckButton;
 
-class CUIEncyclopediaWnd final: public CUIWindow
+// Native (engine-side) PDA encyclopedia tab.
+// Lua is only used as an optional data source for new categories/articles
+// (gamedata\scripts\koster_encyclopedia_data.script).
+class CUIEncyclopediaWnd : public CUIWindow
 {
-private:
 	typedef CUIWindow inherited;
-	enum {eNeedReload=(1<<0),};
-	Flags16				m_flags;
+
 public:
-	CUIGamepadLegend*	m_gamepad_legend = nullptr;
-						CUIEncyclopediaWnd			();
-	virtual				~CUIEncyclopediaWnd			();
+	CUIGamepadLegend* m_gamepad_legend = nullptr;
+	CUIEncyclopediaWnd();
+	virtual ~CUIEncyclopediaWnd();
 
-	virtual void		Init						();
-	virtual void		Show						(bool status);
-	virtual void		SendMessage					(CUIWindow *pWnd, s16 msg, void* pData = nullptr);
-	virtual void		Draw						();
-	virtual bool		OnGamepadKeyAction			(int id, EUIMessages gamepad_action);
-	virtual bool		OnGamepadKeyHold			(int id);
+	static bool IsEnabledInConfig();
+	static bool IsTabVisibleNow();
+	void Init(CUIPdaWnd* pda);
+	void ReloadArticles() {}
+	void ResetAll() {}
 
-	void				AddArticle					(shared_str, bool bReaded);
-	void				DeleteArticles				();
-	bool				HasArticle					(shared_str);
+	virtual void Show(bool status);
+	virtual void Update();
+	void UpdateBackground();
+	virtual void SendMessage(CUIWindow* pWnd, s16 msg, void* pData = nullptr);
+	virtual bool OnKeyboardAction(int dik, EUIMessages keyboard_action);
 
-	void				ReloadArticles				();
-	virtual void		Reset						();
-protected:
-	u32					prevArticlesCount;
-	CUIEncyclopediaCatalogWnd*	Catalog = nullptr;
-	// Элементы графического оформления
-	CUIFrameWindow*		m_background;
-	CUIFrameLineWnd*	m_background2;
-	CUIFrameWindow*		UIEncyclopediaIdxBkg;
-	CUIFrameWindow*		UIEncyclopediaInfoBkg;
-	CUIFrameLineWnd*	UIEncyclopediaIdxHeader;
-	CUIFrameLineWnd*	UIEncyclopediaInfoHeader;
-	CUIAnimatedStatic*	UIAnimation;
-	CUIStatic*			UIArticleHeader;
+private:
+	void InitControls();
+	void InitCallbacks();
 
-	// Хранилище статей
-	typedef xr_vector<CEncyclopediaArticle*>			ArticlesDB;
-	typedef ArticlesDB::iterator						ArticlesDB_it;
+	void RefreshAll(const std::string& wanted_category, const std::string& wanted_article);
+	void SelectCategoryBySection(const std::string& section, const std::string& wanted_article);
+	void SelectArticleBySection(const std::string& section);
+	void OnCategoryClicked();
+	void OnArticleClicked();
 
-	ArticlesDB				m_ArticlesDB;
-	CGameFont*				m_pTreeRootFont;
-	u32						m_uTreeRootColor;
-	CGameFont*				m_pTreeItemFont;
-	u32						m_uTreeItemColor;
+	void ShowArticle(const std::string& section);
+	void ShowCodePrompt(const std::string& section);
+	void HideCodeControls();
+	void ShowCodeControls(const std::string& section);
+	void TryCode();
+	void OnImageToggle();
 
-	CUIListWnd*				UIIdxList;
-	CUIScrollView*			UIInfoList;
+	bool ApplyTriggers();
+	bool ApplyInitial();
+	bool ApplyLevelTrigger();
+	bool ApplyInfoTriggers();
+	void FlushNotices();
 
-	void				OnTreeViewItemClicked(CUITreeViewItem* pTVItem);
-	void				SetCurrentArtice(CUITreeViewItem *pTVItem);
-	virtual CUIWindow* ui_cast_window() { return this; }
+	std::string SelectedCategorySection() const;
+	std::string SelectedArticleSection() const;
+	bool IsImageAboveText() const;
+	void SyncImageCheckbox();
+
+private:
+	CUIPdaWnd* m_pda;
+	CUIListBox* m_category_list;
+	CUIListBox* m_article_list;
+	CUIScrollView* m_scroll;
+	CUIStatic* m_information;
+	CUIStatic* m_information2;
+	CUIStatic* m_image_container;
+	CUIStatic* m_image;
+	CUIStatic* m_code_label;
+	CUIEditBox* m_code_edit;
+	CUI3tButton* m_code_button;
+	CUIStatic* m_code_error;
+	CUICheckButton* m_image_checkbox;
+
+	std::string m_selected_category;
+	std::string m_selected_article;
+	std::string m_locked_section;
+	u32 m_last_trigger_check;
+	bool m_controls_ready;
 };

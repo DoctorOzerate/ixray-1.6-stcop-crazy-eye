@@ -4,6 +4,7 @@
 #ifdef IXR_WINDOWS
 #	include "../Drivers/AMDGPUTransferee.h"
 #	include <atomic>
+#	include <d3d11_4.h>
 #	include <wrl/client.h>
 #	include <dxgidebug.h>
 #endif
@@ -522,6 +523,18 @@ bool InternalDevice11::CreateD3D11()
 				infoQueue->SetBreakOnID(D3D11_MESSAGE_ID_DEVICE_DRAW_RENDERTARGETVIEW_NOT_SET, false);
 				infoQueue->Release();
 			}
+		}
+	}
+
+	// Асинхронный loading screen: main рисует UI, worker грузит ресурсы.
+	// Делаем immediate context потокобезопасным (внутренняя критическая секция D3D11).
+	{
+		ID3D11Multithread* multithread = nullptr;
+		if (SUCCEEDED(DX11Device->QueryInterface(__uuidof(ID3D11Multithread), (void**)&multithread)))
+		{
+			multithread->SetMultithreadProtected(TRUE);
+			multithread->Release();
+			Msg("* [ASYNC] D3D11 multithread protection enabled");
 		}
 	}
 

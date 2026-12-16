@@ -11,9 +11,11 @@
 #include "../xrCore/FS_impl.h"
 #include "IGame_Persistent.h"
 #include "IGame_Actor.h"
+#include "xr_input.h"
 #include "../xrCore/Platform/FloatingPointMode.h"
 #include <semaphore>
 #include <thread>
+#include <atomic>
 
 ENGINE_API CRenderDevice* DevicePtr = nullptr;
 ENGINE_API CLoadScreenRenderer load_screen_renderer;
@@ -171,6 +173,29 @@ int g_svDedicateServerUpdateReate = 100;
 
 ENGINE_API xr_list<LOADING_EVENT> g_loading_events;
 int fps_limit, main_menu_fps_limit = 144;
+thread_local bool g_loading_worker_thread = false;
+
+// 0 — idle, 1 — worker исполняет очередь загрузки, 2 — worker закончил.
+static std::atomic<int> g_async_loading_state{ 0 };
+static std::atomic<unsigned> g_async_render_frames{ 0 };
+
+static void async_loading_worker()
+{
+	g_loading_worker_thread = true;
+	Platform::SetThreadName("X-Ray Async Loader");
+
+	while (!g_loading_events.empty())
+	{
+		const bool done = g_loading_events.front()();
+		if (done)
+			g_loading_events.pop_front();
+		else
+			std::this_thread::yield();
+	}
+
+	g_loading_worker_thread = false;
+	g_async_loading_state.store(2, std::memory_order_release);
+}
 
 void CRenderDevice::time_factor(const float &time_factor)
 {
@@ -205,6 +230,33 @@ void CRenderDevice::on_idle		()
 
 	if (Autotest::Active())
 		Autotest::FrameBegin();
+
+	// Асинхронная загрузка: worker исполняет g_loading_events, а главный поток
+	// остаётся кадровым циклом и продолжает рисовать loading screen.
+	if (g_async_loading_state.load(std::memory_order_acquire) == 2)
+	{
+		Msg("* [ASYNC] loading worker finished; main thread rendered %u UI frames", g_async_render_frames.load());
+		g_async_render_frames.store(0);
+		g_async_loading_state.store(0, std::memory_order_release);
+	}
+
+	if (g_async_loading_state.load(std::memory_order_acquire) == 0 && !g_loading_events.empty())
+	{
+		g_async_loading_state.store(1, std::memory_order_release);
+		g_async_render_frames.store(0);
+		Msg("* [ASYNC] loading worker started; main thread renders loading screen");
+		std::thread(async_loading_worker).detach();
+	}
+
+	if (g_async_loading_state.load(std::memory_order_acquire) == 1)
+	{
+		PROF_EVENT("Async LoadDraw");
+		if (pInput)
+			pInput->LoadingScreenUpdate();
+		pApp->LoadDraw();
+		g_async_render_frames.fetch_add(1, std::memory_order_relaxed);
+		return;
+	}
 
 	if (!g_loading_events.empty())
 	{

@@ -100,6 +100,12 @@ using namespace InventoryUtilities;
 //bool		g_old_style_ui_hud			= false;
 const u32	g_clWhite					= 0xffffffff;
 
+// HUD booster icons layout (for testing: console "booster_layout 0..3",
+// "booster_layout_test 0..8"): 0 = left->right, 1 = right->left,
+// 2 = top->bottom, 3 = bottom->top.
+int g_booster_layout_direction = 0;
+int g_booster_layout_test_count = 0;
+
 #define		DEFAULT_MAP_SCALE			1.f
 
 #define		C_SIZE						0.025f
@@ -187,6 +193,18 @@ void CUIMainIngameWnd::Init()
 	CUIXml						uiXml;
 	uiXml.Load(CONFIG_PATH, UI_PATH, MAININGAME_XML);
 
+	// Initial HUD booster layout direction comes from XML next to the booster
+	// indicators: 0 = left->right, 1 = right->left, 2 = top->bottom,
+	// 3 = bottom->top. Console command "booster_layout" overrides it for debug.
+	if (uiXml.NavigateToNode("indicator_booster_layout", 0))
+	{
+		int dir = uiXml.ReadAttribInt("indicator_booster_layout", 0, "direction", 0);
+		if (dir < 0) dir = 0;
+		if (dir > 3) dir = 3;
+		g_booster_layout_direction = dir;
+	}
+	Msg("[BOOSTERS] initial layout direction = %d", g_booster_layout_direction);
+
 	CUIXmlInit					xml_init;
 	
 	if (uiXml.NavigateToNode("main"))
@@ -253,41 +271,49 @@ void CUIMainIngameWnd::Init()
 	if (uiXml.NavigateToNode("indicator_booster_psy", 0))
 	{
 		m_ind_boost_psy = CreateBoosterIndicator(uiXml, "indicator_booster_psy", boosterParent);
+		RegisterBoosterIcon(m_ind_boost_psy);
 		m_ind_boost_psy->Show(false);
 	}
 	if (uiXml.NavigateToNode("indicator_booster_radia", 0))
 	{
 		m_ind_boost_radia = CreateBoosterIndicator(uiXml, "indicator_booster_radia", boosterParent);
+		RegisterBoosterIcon(m_ind_boost_radia);
 		m_ind_boost_radia->Show(false);
 	}
 	if (uiXml.NavigateToNode("indicator_booster_chem", 0))
 	{
 		m_ind_boost_chem = CreateBoosterIndicator(uiXml, "indicator_booster_chem", boosterParent);
+		RegisterBoosterIcon(m_ind_boost_chem);
 		m_ind_boost_chem->Show(false);
 	}
 	if (uiXml.NavigateToNode("indicator_booster_wound", 0))
 	{
 		m_ind_boost_wound = CreateBoosterIndicator(uiXml, "indicator_booster_wound", boosterParent);
+		RegisterBoosterIcon(m_ind_boost_wound);
 		m_ind_boost_wound->Show(false);
 	}
 	if (uiXml.NavigateToNode("indicator_booster_weight", 0))
 	{
 		m_ind_boost_weight = CreateBoosterIndicator(uiXml, "indicator_booster_weight", boosterParent);
+		RegisterBoosterIcon(m_ind_boost_weight);
 		m_ind_boost_weight->Show(false);
 	}
 	if (uiXml.NavigateToNode("indicator_booster_health", 0))
 	{
 		m_ind_boost_health = CreateBoosterIndicator(uiXml, "indicator_booster_health", boosterParent);
+		RegisterBoosterIcon(m_ind_boost_health);
 		m_ind_boost_health->Show(false);
 	}
 	if (uiXml.NavigateToNode("indicator_booster_power", 0))
 	{
 		m_ind_boost_power = CreateBoosterIndicator(uiXml, "indicator_booster_power", boosterParent);
+		RegisterBoosterIcon(m_ind_boost_power);
 		m_ind_boost_power->Show(false);
 	}
 	if (uiXml.NavigateToNode("indicator_booster_rad", 0))
 	{
 		m_ind_boost_rad = CreateBoosterIndicator(uiXml, "indicator_booster_rad", boosterParent);
+		RegisterBoosterIcon(m_ind_boost_rad);
 		m_ind_boost_rad->Show(false);
 	}
 	
@@ -2397,5 +2423,104 @@ void CUIMainIngameWnd::UpdateBoosterIndicators(const CEntityCondition::BOOSTER_M
 				}
 				break;
 		}
+	}
+
+	// Test mode: force-show first N booster icons (console booster_layout_test N)
+	// so the packing/direction can be checked without a suitable booster item.
+	if (g_booster_layout_test_count > 0)
+	{
+		int n = g_booster_layout_test_count;
+		if (n > (int)m_booster_icons.size()) n = (int)m_booster_icons.size();
+		for (int i = 0; i < n; ++i)
+		{
+			CUIStatic* icon = m_booster_icons[i];
+			if (!icon) continue;
+			icon->Show(true);
+			icon->TextItemControl()->SetText("9");
+			icon->ResetColorAnimation();
+		}
+	}
+	ArrangeBoosterIcons();
+}
+
+void CUIMainIngameWnd::RegisterBoosterIcon(CUIStatic* icon)
+{
+	if (!icon) return;
+	m_booster_icons.push_back(icon);
+	m_booster_icon_pos.push_back(icon->GetWndPos());
+	m_booster_icon_size.push_back(icon->GetWndSize());
+	m_booster_text_offset.push_back(icon->TextItemControl()->m_TextOffset);
+}
+
+void CUIMainIngameWnd::ArrangeBoosterIcons()
+{
+	const int count = (int)m_booster_icons.size();
+	if (count == 0) return;
+
+	int dir = g_booster_layout_direction;
+	if (dir < 0) dir = 0;
+	if (dir > 3) dir = 3;
+
+	static int last_dir = -1;
+	if (last_dir != dir)
+	{
+		static LPCSTR dir_names[4] = { "left->right", "right->left", "top->bottom", "bottom->top" };
+		Msg("[BOOSTERS] layout direction: %s", dir_names[dir]);
+		last_dir = dir;
+	}
+
+	// restore original label offsets first (horizontal modes)
+	for (int i = 0; i < count; ++i)
+		if (m_booster_icons[i])
+			m_booster_icons[i]->TextItemControl()->m_TextOffset = m_booster_text_offset[i];
+
+	std::vector<CUIStatic*> visible;
+	for (int i = 0; i < count; ++i)
+		if (m_booster_icons[i] && m_booster_icons[i]->IsShown())
+			visible.push_back(m_booster_icons[i]);
+	if (visible.empty()) return;
+
+	const Fvector2 first_pos = m_booster_icon_pos.front();
+	const Fvector2 first_size = m_booster_icon_size.front();
+	const Fvector2 last_pos = m_booster_icon_pos.back();
+	const Fvector2 last_size = m_booster_icon_size.back();
+	const float step_x = count > 1 ? (last_pos.x - first_pos.x) / (count - 1) : first_size.x;
+	const float right_edge = last_pos.x + last_size.x;
+	const float bottom_edge = first_pos.y + first_size.y;
+	float gap = step_x - first_size.x;
+	if (gap < 0.0f) gap = 0.0f;
+	const float step_y = first_size.y + gap;
+	const int n = (int)visible.size();
+	const bool vertical = (dir >= 2);
+
+	if (vertical)
+	{
+		// Labels normally sit above their icon; in a column that would overlap
+		// the previous icon, so put the timer text to the right of the icon.
+		for (int i = 0; i < n; ++i)
+			visible[i]->TextItemControl()->m_TextOffset.set(first_size.x + 2.0f, 7.0f);
+	}
+
+	for (int i = 0; i < n; ++i)
+	{
+		CUIStatic* icon = visible[i];
+		const Fvector2 size = icon->GetWndSize();
+		Fvector2 pos;
+		switch (dir)
+		{
+			case 1: // right -> left
+				pos.set(right_edge - size.x - i * step_x, first_pos.y);
+				break;
+			case 2: // top -> bottom (block bottom-aligned to original row)
+				pos.set(first_pos.x, bottom_edge - first_size.y - (n - 1 - i) * step_y);
+				break;
+			case 3: // bottom -> top
+				pos.set(first_pos.x, bottom_edge - first_size.y - i * step_y);
+				break;
+			default: // left -> right
+				pos.set(first_pos.x + i * step_x, first_pos.y);
+				break;
+		}
+		icon->SetWndPos(pos);
 	}
 }
