@@ -26,6 +26,15 @@ class UILoadingScreen final :
     CUIStatic* loadingTip;
     CUIStatic* loadingTipPrev;
     CUIStatic* loadingTipNext;
+    CUIStatic* kosterBrand;
+    CUIStatic* kosterBrandSub;
+    CUIStatic* kosterZone;
+    CUIStatic* kosterTitle;
+    CUIStatic* kosterLocation;
+    CUIStatic* kosterPercent;
+    CUIStatic* kosterProgressBg;
+    CUIStatic* kosterProgress;
+    float kosterBarWidth;
     bool progressUnderBackground;
     // Worker-загрузка меняет тексты/стадии, главный поток рисует кадр.
     mutable std::recursive_mutex syncMutex;
@@ -41,6 +50,8 @@ class UILoadingScreen final :
     mutable std::string tipHeader;
     bool TipButtonContains(CUIStatic* wnd, const Fvector2& pt) const;
     void UpdateTipButtons();
+    void InitKosterOverlay(CUIXml& uiXml);
+    void UpdateKosterOverlay();
 public:
     UILoadingScreen();
     ~UILoadingScreen() override;

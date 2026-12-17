@@ -6,6 +6,7 @@
 #include "../../xrUI/UIHelper.h"
 #include "../../xrUI/UIXmlInit.h"
 #include "../../xrUI/UICursor.h"
+#include "../Level.h"
 
 UILoadingScreen::UILoadingScreen()
     : loadingProgressBackground(nullptr), loadingProgressRadial(nullptr), loadingProgressPercent(nullptr),
@@ -13,7 +14,9 @@ UILoadingScreen::UILoadingScreen()
       loadingTipNumber(nullptr), loadingTip(nullptr), loadingTipPrev(nullptr), loadingTipNext(nullptr),
       progressUnderBackground(true), hasLastTick(false), cursorShown(false), tipHover(0),
       tipButtonColor(0xffffffff), tipButtonHoverColor(0xffffffff), tipIndex(0), tipCount(0),
-      tipSingle(true)
+      tipSingle(true), kosterBrand(nullptr), kosterBrandSub(nullptr), kosterZone(nullptr),
+      kosterTitle(nullptr), kosterLocation(nullptr), kosterPercent(nullptr), kosterProgressBg(nullptr),
+      kosterProgress(nullptr), kosterBarWidth(0.f)
 {
     UILoadingScreen::Initialize();
 }
@@ -91,6 +94,8 @@ void UILoadingScreen::Initialize()
         CUIXmlInit::InitStatic(uiXml, "loading_progress_radial", 0, loadingProgressRadial);
         loadingProgressRadial->SetSectorCount((u32)uiXml.ReadAttribInt("loading_progress_radial", 0, "sector_count", 64));
     }
+
+    InitKosterOverlay(uiXml);
 }
 
 void UILoadingScreen::Update(const int stagesCompleted, const int stagesTotal) 
@@ -120,6 +125,7 @@ void UILoadingScreen::Update(const int stagesCompleted, const int stagesTotal)
         loadingProgressRadial->Tick(dt);
     }
 
+    UpdateKosterOverlay();
     UpdateTipButtons();
     CUIWindow::Update();
     Draw();
@@ -298,4 +304,52 @@ void UILoadingScreen::Draw()
     CUIWindow::Draw();
     if (cursorShown)
         GetUICursor().OnRender();
+}
+
+// KOSTER.FIELD: текстовый оверлей поверх стандартного экрана загрузки.
+void UILoadingScreen::InitKosterOverlay(CUIXml& uiXml)
+{
+    if (!uiXml.NavigateToNode("koster_brand", 0))
+        return;
+    kosterBrand = UIHelper::CreateStatic(uiXml, "koster_brand", this);
+    kosterBrandSub = UIHelper::CreateStatic(uiXml, "koster_brand_sub", this);
+    kosterZone = UIHelper::CreateStatic(uiXml, "koster_zone", this);
+    kosterTitle = UIHelper::CreateStatic(uiXml, "koster_title", this);
+    kosterLocation = UIHelper::CreateStatic(uiXml, "koster_location", this);
+    kosterPercent = UIHelper::CreateStatic(uiXml, "koster_percent", this);
+    if (uiXml.NavigateToNode("koster_progress_bg", 0))
+        kosterProgressBg = UIHelper::CreateStatic(uiXml, "koster_progress_bg", this);
+    if (uiXml.NavigateToNode("koster_progress", 0))
+        kosterProgress = UIHelper::CreateStatic(uiXml, "koster_progress", this);
+    kosterBarWidth = (float)uiXml.ReadAttribInt("koster_progress", 0, "width", 466);
+
+    if (kosterBrand) kosterBrand->TextItemControl()->SetText("KOSTER.FIELD");
+    if (kosterBrandSub) kosterBrandSub->TextItemControl()->SetText("S.T.A.L.K.E.R. — ПОКА ГОРИТ КОСТЁР");
+    if (kosterZone) kosterZone->TextItemControl()->SetText("ЗОНА ОТЧУЖДЕНИЯ · IX-RAY");
+    if (kosterTitle) kosterTitle->TextItemControl()->SetText("ЗАГРУЗКА");
+    if (kosterLocation && g_pGameLevel)
+        kosterLocation->TextItemControl()->SetText(g_pStringTable ? g_pStringTable->translate(g_pGameLevel->name().c_str()).c_str() : g_pGameLevel->name().c_str());
+
+    if (kosterProgressBg) kosterProgressBg->SetTextureColor(color_rgba(22, 18, 12, 210));
+    if (kosterProgress) kosterProgress->SetTextureColor(color_rgba(232, 180, 92, 255));
+}
+
+void UILoadingScreen::UpdateKosterOverlay()
+{
+    if (!kosterProgress && !kosterPercent)
+        return;
+    const float stage = loadingProgress ? loadingProgress->GetStage() : 0.f;
+    if (kosterLocation && g_pGameLevel && g_pStringTable)
+        kosterLocation->TextItemControl()->SetText(g_pStringTable->translate(g_pGameLevel->name().c_str()).c_str());
+    if (kosterProgress)
+    {
+        const Fvector2 sz = kosterProgress->GetWndSize();
+        kosterProgress->SetWndSize(Fvector2().set(kosterBarWidth * stage, sz.y));
+    }
+    if (kosterPercent)
+    {
+        char buf[32];
+        xr_sprintf(buf, sizeof(buf), "%d%%", (int)(stage * 100.f + 0.5f));
+        kosterPercent->TextItemControl()->SetText(buf);
+    }
 }
