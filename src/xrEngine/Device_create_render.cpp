@@ -371,6 +371,7 @@ void CRenderDevice::BeginRender()
 }
 
 extern int main_menu_fps_limit, fps_limit;
+extern bool IsAsyncLoadingActive();
 
 void CRenderDevice::EndRender()
 {
@@ -391,6 +392,15 @@ void CRenderDevice::EndRender()
 		{
 			TargetFps = main_menu_fps_limit;
 		}
+	}
+
+	// Async loading renders the loading screen on the main thread while the worker
+	// executes the loading queue. Keep it responsive but do not let it spin at
+	// thousands of frames per second and starve the loader.
+	if (IsAsyncLoadingActive())
+	{
+		if (TargetFps == 0 || TargetFps > 60)
+			TargetFps = 60;
 	}
 
 	if (TargetFps > 0)
@@ -425,4 +435,3 @@ void CRenderDevice::EndRender()
 		prev_ticks = clock::now().time_since_epoch().count();
 	}
 }
-

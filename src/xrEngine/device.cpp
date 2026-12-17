@@ -179,6 +179,11 @@ thread_local bool g_loading_worker_thread = false;
 static std::atomic<int> g_async_loading_state{ 0 };
 static std::atomic<unsigned> g_async_render_frames{ 0 };
 
+bool IsAsyncLoadingActive()
+{
+	return g_async_loading_state.load(std::memory_order_acquire) == 1;
+}
+
 static void async_loading_worker()
 {
 	g_loading_worker_thread = true;
@@ -255,6 +260,7 @@ void CRenderDevice::on_idle		()
 			pInput->LoadingScreenUpdate();
 		pApp->LoadDraw();
 		g_async_render_frames.fetch_add(1, std::memory_order_relaxed);
+		Device.EndRender();
 		return;
 	}
 

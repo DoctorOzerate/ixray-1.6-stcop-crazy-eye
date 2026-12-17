@@ -1,5 +1,6 @@
 #pragma once
 #include "../xrCore/EventAPI.h"
+#include <atomic>
 
 class ILoadingScreen;
 
@@ -17,9 +18,9 @@ class ENGINE_API CEngineApp :
 private:
 	ILoadingScreen* GLoadingScreen;
 
-	int max_load_stage;
+	std::atomic<int> max_load_stage;
 
-	int load_stage;
+	std::atomic<int> load_stage;
 
 	u32 ll_dwReference;
 
