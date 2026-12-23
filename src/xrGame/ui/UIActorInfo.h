@@ -11,6 +11,8 @@ class CUIScrollView;
 class CUIXml;
 class CUIActorStaticticHeader;
 class CUIGamepadLegend;
+class CUIActorPreviewWnd;
+class CUITabControl;
 
 class CUIActorInfoWnd: public CUIWindow
 {
@@ -18,13 +20,19 @@ class CUIActorInfoWnd: public CUIWindow
 
 public:
 	CUIGamepadLegend*		m_gamepad_legend = nullptr;
+	CUIActorPreviewWnd*		m_actorPreview = nullptr;
+	CUITabControl*			m_statTabs = nullptr;
+	shared_str				m_statTab = "combat";
 							CUIActorInfoWnd		();
 	virtual					~CUIActorInfoWnd	();
 	virtual void			Init				();
 	virtual void			Show				(bool status);
+	virtual void			Update				();
+	virtual void			SendMessage			(CUIWindow* pWnd, s16 msg, void* pData = nullptr);
 	CUIScrollView&			DetailList			()				{return *UIDetailList;}
 	CUIScrollView&			MasterList			()				{return *UIMasterList;}
 	void					FillPointsDetail	(const shared_str& idx);
+	void					FillAchievementsDetail	(CUIXml* xml, const char* path);
 	virtual void			Reset				();
 	
 	virtual bool			OnGamepadKeyAction	(int id, EUIMessages gamepad_action);

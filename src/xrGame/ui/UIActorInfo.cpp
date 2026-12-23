@@ -1,5 +1,7 @@
 #include "StdAfx.h"
 #include "UIActorInfo.h"
+#include "UIActorPreviewWnd.h"
+#include "../../xrUI/Widgets/UITabControl.h"
 #include "../../xrUI/UIXmlInit.h"
 #include "../Level.h"
 #include "../Actor.h"
@@ -17,6 +19,71 @@
 #include "../character_reputation.h"
 #include "../relation_registry.h"
 #include "../../xrEngine/string_table.h"
+#include "../../xrCore/xr_ini.h"
+
+namespace
+{
+	struct SKosterAchievement
+	{
+		shared_str Id;
+		shared_str Name;
+		shared_str Desc;
+		shared_str Icon;
+		bool Global = false;
+		bool Hidden = false;
+		bool Received = false;
+		int Target = 0;
+		int Progress = 0;
+	};
+
+	// Registry: configs\misc\koster_achievements.ltx. Received state lives in the profile
+	// (app_data_root\koster_achievements.ltx), never in the save - one hero, many saves.
+	void LoadKosterAchievements(xr_vector<SKosterAchievement>& Out)
+	{
+		string_path fn;
+		FS.update_path(fn, "$game_config$", "misc\\koster_achievements.ltx");
+		if (!FS.exist(fn))
+			return;
+
+		CInifile ini(fn, TRUE, TRUE, TRUE);
+		if (!ini.section_exist("koster_achievements"))
+			return;
+
+		LPCSTR List = ini.r_string("koster_achievements", "list");
+		for (int i = 0, Count = _GetItemCount(List); i < Count; ++i)
+		{
+			string128 Id;
+			_GetItem(List, i, Id);
+			if (!ini.section_exist(Id))
+				continue;
+
+			SKosterAchievement Item;
+			Item.Id = Id;
+			Item.Name = ini.r_string(Id, "name");
+			Item.Desc = ini.r_string(Id, "desc");
+			Item.Icon = ini.r_string(Id, "icon");
+			Item.Global = ini.r_bool(Id, "global");
+			Item.Hidden = ini.r_bool(Id, "hidden");
+			Item.Received = ini.r_bool(Id, "received");
+			Item.Target = int(ini.r_u32(Id, "target"));
+			Item.Progress = int(ini.r_u32(Id, "progress"));
+			Out.push_back(Item);
+		}
+	}
+
+	bool IsKosterAchievementReceived(const shared_str& Id)
+	{
+		string_path fn;
+		FS.update_path(fn, "$app_data_root$", "koster_achievements.ltx");
+		if (!FS.exist(fn))
+			return false;
+
+		CInifile ini(fn, TRUE, TRUE, TRUE);
+		if (!ini.section_exist("state"))
+			return false;
+		return ini.line_exist("state", Id) && ini.r_bool("state", Id.c_str());
+	}
+}
 
 #define				ACTOR_STATISTIC_XML		"actor_statistic.xml"
 #define				ACTOR_CHARACTER_XML		"pda_dialog_character.xml"
@@ -64,12 +131,20 @@ void CUIActorInfoWnd::Init()
 	xml_init.InitFrameLine					(uiXml, "info_frame_line", 0, UIInfoHeader);
 	UIInfoFrame->AttachChild				(UIInfoHeader);
 
+	if (uiXml.NavigateToNode("stat_tabs", 0))
+	{
+		m_statTabs = new CUITabControl();
+		m_statTabs->SetAutoDelete(true);
+		AttachChild(m_statTabs);
+		CUIXmlInit::InitTabControl(uiXml, "stat_tabs", 0, m_statTabs);
+	}
+
 	UIDetailList							= new CUIScrollView();UIDetailList->SetAutoDelete(true);
 	UIInfoFrame->AttachChild				(UIDetailList);
 	xml_init.InitScrollView					(uiXml, "detail_list", 0, UIDetailList);
 
 	UIMasterList							= new CUIScrollView();UIMasterList->SetAutoDelete(true);
-	UICharIconFrame->AttachChild			(UIMasterList);
+	UIInfoFrame->AttachChild				(UIMasterList);
 	xml_init.InitScrollView					(uiXml, "master_list", 0, UIMasterList);
 
 	UICharacterWindow						= new CUIWindow();UICharacterWindow->SetAutoDelete(true);
@@ -99,16 +174,64 @@ void CUIActorInfoWnd::Init()
 		xml_init.InitStatic(uiXml, "right_auto_static", i, rightStatic);
 	}
 	m_gamepad_legend = UIHelper::CreateGamepadLegend(uiXml, "gamepad_legend", this, false);
+
+	if (uiXml.NavigateToNode("actor_preview", 0))
+	{
+		m_actorPreview = new CUIActorPreviewWnd();
+		m_actorPreview->SetAutoDelete(true);
+		if (m_actorPreview->InitFromXml(uiXml, "actor_preview"))
+		{
+			AttachChild(m_actorPreview);
+		}
+		else
+		{
+			xr_delete(m_actorPreview);
+		}
+	}
 }
 
 void CUIActorInfoWnd::Show(bool status)
 {
 	inherited::Show(status);
+
+	if (m_actorPreview)
+	{
+		m_actorPreview->Show(status);
+		if (status)
+		{
+			m_actorPreview->ResetView();
+			m_actorPreview->SetCaptionText(Actor()->Name());
+			m_actorPreview->RefreshVisual(true);
+		}
+	}
+
 	if (!status) return;
 	
 	UICharacterInfo->InitCharacter			(Actor()->ID());
 	UICharIconHeader->UITitleText.SetText	(Actor()->Name());
 	FillPointsInfo							();
+}
+
+void CUIActorInfoWnd::Update()
+{
+	inherited::Update();
+
+	if (m_actorPreview && m_actorPreview->IsShown())
+	{
+		m_actorPreview->Tick();
+		m_actorPreview->RefreshVisual();
+	}
+}
+
+void CUIActorInfoWnd::SendMessage(CUIWindow* pWnd, s16 msg, void* pData)
+{
+	if (msg == TAB_CHANGED && pWnd == m_statTabs)
+	{
+		m_statTab = m_statTabs->GetActiveId();
+		FillPointsInfo();
+	}
+
+	inherited::SendMessage(pWnd, msg, pData);
 }
 
 
@@ -129,6 +252,19 @@ void CUIActorInfoWnd::FillPointsInfo			()
 	{
 		CUIActorStaticticHeader* itm		= new CUIActorStaticticHeader(this);
 		itm->Init							(&uiXml, "master_part", i);
+
+		const shared_str& ItemId = itm->m_id;
+		const bool bInTab = (m_statTab == "combat")
+			? (ItemId == "stalkerkills" || ItemId == "monsterkills")
+			: (m_statTab == "progress")
+				? (ItemId == "quests" || ItemId == "artefacts" || ItemId == "treasures" || ItemId == "time" || ItemId == "surges" || ItemId == "reputation")
+				: false;
+
+		if (!bInTab)
+		{
+			xr_delete(itm);
+			continue;
+		}
 		
 		if(itm->m_id!="foo")
 		{
@@ -137,6 +273,18 @@ void CUIActorInfoWnd::FillPointsInfo			()
 			{
 				itm->m_text2->SetTextST				(InventoryUtilities::GetReputationAsText(Actor()->Reputation()));
 				itm->m_text2->SetTextColor			(InventoryUtilities::GetReputationColor(Actor()->Reputation()));
+			}else if (itm->m_id == "achievements")
+			{
+				xr_vector<SKosterAchievement> AchList;
+				LoadKosterAchievements(AchList);
+				int Received = 0;
+				for (const SKosterAchievement& Ach : AchList)
+				{
+					if (Ach.Received || IsKosterAchievementReceived(Ach.Id))
+						++Received;
+				}
+				xr_sprintf(buff, "%d/%d", Received, (int)AchList.size());
+				itm->m_text2->SetTextST(buff);
 			}else
 			{
 				s32 _totl = Actor()->StatisticMgr().GetSectionPoints(itm->m_id);
@@ -168,9 +316,24 @@ void CUIActorInfoWnd::FillPointsInfo			()
 	}
 	FillMasterPart						(&uiXml, "total");
 #endif
+	if (m_statTab == "ach")
+	{
+		FillPointsDetail("achievements");
+		return;
+	}
+
 	if (UIMasterList->GetSize() > 1)
 	{
-		UIMasterList->SetSelected(UIMasterList->GetItem(1));
+		CUIWindow* Default = UIMasterList->GetItem(1);
+		for (CUIActorStaticticHeader* Item : UIMasterSelectableItems)
+		{
+			if (Item->m_id == "reputation")
+			{
+				Default = Item;
+				break;
+			}
+		}
+		UIMasterList->SetSelected(Default);
 	}
 	else if (UIMasterList->GetSize() > 0)
 	{
@@ -211,6 +374,154 @@ void CUIActorInfoWnd::FillMasterPart(CUIXml* xml, const shared_str& key_name)
 		UIMasterSelectableItems.push_back(itm);
 }
 
+void CUIActorInfoWnd::FillAchievementsDetail(CUIXml* xml, const char* path)
+{
+	xr_vector<SKosterAchievement> List;
+	LoadKosterAchievements(List);
+
+	for (SKosterAchievement& Item : List)
+	{
+		if (IsKosterAchievementReceived(Item.Id))
+			Item.Received = true;
+	}
+
+	auto AddRow = [&](const char* Text1, const char* Text2, const char* Text3) -> CUIActorStaticticDetail*
+	{
+		CUIActorStaticticDetail* It = new CUIActorStaticticDetail();
+		It->Init(xml, path, 0);
+		if (Text1)
+			It->m_text1->SetTextST(Text1);
+		if (Text2)
+			It->m_text2->SetTextST(Text2);
+		if (Text3)
+			It->m_text3->SetTextST(Text3);
+		UIDetailList->AddWindow(It, true);
+		return It;
+	};
+
+	auto AddHeader = [&](const char* Key)
+	{
+		CUIActorStaticticDetail* It = new CUIActorStaticticDetail();
+		It->Init(xml, path, 0);
+		It->m_text1->SetTextST(Key);
+		It->m_text1->SetTextColor(color_rgba(232, 163, 61, 255));
+		UIDetailList->AddWindow(It, true);
+	};
+
+	auto AddIcon = [&](CUIActorStaticticDetail* Row, const SKosterAchievement& Item)
+	{
+		if (Item.Icon.size() == 0)
+			return;
+
+		CUIStatic* Icon = new CUIStatic();
+		Icon->SetAutoDelete(true);
+		Row->AttachChild(Icon);
+		CUIXmlInit::InitStatic(*xml, "detail_part_achievements:icon", 0, Icon);
+		Icon->InitTexture(Item.Icon.c_str());
+		Icon->SetWndSize(Fvector2().set(44.0f, 44.0f));
+	};
+
+	auto AddDesc = [&](CUIActorStaticticDetail* Row, const SKosterAchievement& Item)
+	{
+		CUIStatic* Desc = new CUIStatic();
+		Desc->SetAutoDelete(true);
+		Row->AttachChild(Desc);
+		CUIXmlInit::InitStatic(*xml, "detail_part_achievements:desc", 0, Desc);
+		Desc->SetTextST(Item.Desc.c_str());
+	};
+
+	auto AddProgress = [&](CUIActorStaticticDetail* Row, float Fraction)
+	{
+		if (Fraction < 0.0f)
+			Fraction = 0.0f;
+		if (Fraction > 1.0f)
+			Fraction = 1.0f;
+
+		CUIStatic* Back = new CUIStatic();
+		Back->SetAutoDelete(true);
+		Row->AttachChild(Back);
+		CUIXmlInit::InitStatic(*xml, "detail_part_achievements:progress_bg", 0, Back);
+
+		CUIStatic* Fill = new CUIStatic();
+		Fill->SetAutoDelete(true);
+		Row->AttachChild(Fill);
+		CUIXmlInit::InitStatic(*xml, "detail_part_achievements:progress_fill", 0, Fill);
+
+		Fvector2 Size = Fill->GetWndSize();
+		Size.x *= Fraction;
+		Fill->SetWndSize(Size);
+	};
+
+	int ReceivedCount = 0;
+	for (const SKosterAchievement& Item : List)
+	{
+		if (Item.Received)
+			++ReceivedCount;
+	}
+
+	if (ReceivedCount > 0)
+	{
+		AddHeader("st_koster_ach_header_received");
+		for (const SKosterAchievement& Item : List)
+		{
+			if (!Item.Received)
+				continue;
+
+			CUIActorStaticticDetail* Row = AddRow(Item.Name.c_str(), "st_koster_ach_received", nullptr);
+			AddIcon(Row, Item);
+			AddDesc(Row, Item);
+			Row->m_text2->SetTextColor(color_rgba(142, 196, 110, 255));
+		}
+	}
+
+	bool bPending = false;
+	for (const SKosterAchievement& Item : List)
+	{
+		if (!Item.Received && !Item.Hidden)
+			bPending = true;
+	}
+	if (bPending)
+	{
+		AddHeader("st_koster_ach_header_pending");
+		for (const SKosterAchievement& Item : List)
+		{
+			if (Item.Received || Item.Hidden)
+				continue;
+
+			const int Left = Item.Target > Item.Progress ? Item.Target - Item.Progress : 0;
+			string128 Status;
+			xr_sprintf(Status, sizeof(Status), *g_pStringTable->translate("st_koster_ach_left"), Left);
+
+			string64 Numbers;
+			xr_sprintf(Numbers, sizeof(Numbers), "%d / %d", Item.Progress, Item.Target);
+
+			CUIActorStaticticDetail* Row = AddRow(Item.Name.c_str(), Status, Numbers);
+			AddIcon(Row, Item);
+			AddDesc(Row, Item);
+			AddProgress(Row, Item.Target > 0 ? float(Item.Progress) / float(Item.Target) : 0.0f);
+		}
+	}
+
+	bool bHidden = false;
+	for (const SKosterAchievement& Item : List)
+	{
+		if (!Item.Received && Item.Hidden)
+			bHidden = true;
+	}
+	if (bHidden)
+	{
+		AddHeader("st_koster_ach_header_hidden");
+		for (const SKosterAchievement& Item : List)
+		{
+			if (Item.Received || !Item.Hidden)
+				continue;
+
+			CUIActorStaticticDetail* Row = AddRow("koster_ach_hidden_name", "st_koster_ach_hidden_status", nullptr);
+			AddIcon(Row, Item);
+		}
+	}
+}
+
 void CUIActorInfoWnd::FillPointsDetail(const shared_str& id)
 {
 
@@ -225,6 +536,13 @@ void CUIActorInfoWnd::FillPointsDetail(const shared_str& id)
 	XML_NODE* n								= uiXml.NavigateToNode(path,0);
 	if(!n)
 		xr_sprintf								(path,"detail_part_def");
+
+	if(id=="achievements")
+	{
+		UIInfoHeader->GetTitleStatic()->SetTextST	("st_koster_ach_list");
+		FillAchievementsDetail						(&uiXml, path);
+		return;
+	}
 
 	if(id=="reputation")//reputation
 	{

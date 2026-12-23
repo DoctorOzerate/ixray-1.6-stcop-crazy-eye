@@ -742,6 +742,7 @@ void RenderTextureEditor();
 void RenderQuestEditor();
 void RenderPPEEditor();
 void Render3rdAdjust();
+void RenderActorPreviewAdjust();
 void Render3DIconAdjust();
 void RenderDemoRecordEditorWindow();
 void RenderActorAnimationManager();

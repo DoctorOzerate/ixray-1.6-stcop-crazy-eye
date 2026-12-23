@@ -3,6 +3,7 @@
 #include "../../xrUI/UIXmlInit.h"
 #include "../../xrUI/xrUIXmlParser.h"
 #include "UICharacterInfo.h"
+#include "UIActorPreviewWnd.h"
 #include "UIDragDropListEx.h"
 #include "UIDragDropReferenceList.h"
 #include "UIActorStateInfo.h"
@@ -319,6 +320,8 @@ void CUIActorMenu::Construct()
 	m_UIPropertiesBox->SetWindowName	( "property_box" );
 
 	m_gamepad_legend					= UIHelper::CreateGamepadLegend(uiXml, "gamepad_legend", this, false);
+
+	// The live actor preview now lives on the PDA "About the hero" page only.
 
 	InitCallbacks						();
 

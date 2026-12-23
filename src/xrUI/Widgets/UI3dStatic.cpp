@@ -38,6 +38,44 @@ CUI3dStatic::~CUI3dStatic()
 	SetVisual(nullptr);
 }
 
+void CUI3dStatic::SetAttachment(int Index, IRenderVisual* Visual, const Fmatrix& LocalTransform)
+{
+	if (Index < 0 || Index >= AttachmentCount)
+		return;
+
+	Attachments[Index].Visual = Visual;
+	Attachments[Index].Transform = LocalTransform;
+}
+
+void CUI3dStatic::ClearAttachment(int Index)
+{
+	if (Index < 0 || Index >= AttachmentCount)
+		return;
+
+	Attachments[Index].Visual = nullptr;
+	Attachments[Index].Transform.identity();
+}
+
+void CUI3dStatic::ClearAllAttachments()
+{
+	for (int Index = 0; Index < AttachmentCount; ++Index)
+		ClearAttachment(Index);
+}
+
+void CUI3dStatic::FreezeBounds()
+{
+	if (!pCurrentVisual)
+		return;
+
+	FixedBounds = GetModelBounds(*pCurrentVisual, mRotate, UseGeometryBounds);
+	UseFixedBounds = true;
+}
+
+void CUI3dStatic::ReleaseBounds()
+{
+	UseFixedBounds = false;
+}
+
 void CUI3dStatic::SetBonesVisible(IKinematics* pVisual)
 {
 	if (!pCurrentVisual || !pVisual)
@@ -72,6 +110,20 @@ Fvector2 CUI3dStatic::GetIconViewportSize(const Fvector2& Size) const
 {
 	const float ViewHeight = 2.0f * fViewportSize * fViewportDist / fViewportNear;
 	return {ViewHeight * Size.x / (UI_BASE_WIDTH * fViewportAspect), ViewHeight * Size.y / UI_BASE_HEIGHT};
+}
+
+bool CUI3dStatic::ModelToUI(const Fvector& ModelPos, Fvector2& OutUI) const
+{
+	if (!bHasLastDrawMatrix)
+		return false;
+
+	Fvector ViewPos = ModelPos;
+	LastDrawMatrix.transform_tiny(ViewPos);
+
+	const float ViewHeight = 2.0f * fViewportSize * fViewportDist / fViewportNear;
+	OutUI.x = UI_BASE_WIDTH * 0.5f + ViewPos.x * (UI_BASE_WIDTH * fViewportAspect) / ViewHeight;
+	OutUI.y = UI_BASE_HEIGHT * 0.5f - ViewPos.y * UI_BASE_HEIGHT / ViewHeight;
+	return true;
 }
 
 static void GetRealBoundBox(IKinematics* m_model, const Fmatrix& xform, Fbox& bbox, bool IncludeBonesWithoutShapes)
@@ -170,7 +222,7 @@ void CUI3dStatic::Draw()
 		}
 
 		const Fvector2 ViewportSize = GetIconViewportSize(GetWndSize());
-		const Fbox mBox = GetModelBounds(*pCurrentVisual, mRotate, UseGeometryBounds);
+		const Fbox mBox = UseFixedBounds ? FixedBounds : GetModelBounds(*pCurrentVisual, mRotate, UseGeometryBounds);
 
 		Fmatrix translate_matrix = Fidentity;
 
@@ -223,6 +275,9 @@ void CUI3dStatic::Draw()
 		Device.mView = mView;
 		Device.mProject = Project;
 
+		LastDrawMatrix = matrix;
+		bHasLastDrawMatrix = true;
+
 		Device.m_pRender->SetCacheXform(Device.mView, Device.mProject);
 
 		UI().PushScissor(rect);
@@ -235,6 +290,21 @@ void CUI3dStatic::Draw()
 		::Render->set_Object(nullptr);
 		::Render->set_Transform(&matrix);
 		::Render->add_Visual(pCurrentVisual, true);
+
+		for (int Index = 0; Index < AttachmentCount; ++Index)
+		{
+			SAttachment& Attachment = Attachments[Index];
+			if (Attachment.Visual == nullptr)
+				continue;
+
+			Fmatrix AttachmentMatrix;
+			// Fmatrix::mul(A, B) applies B first here: local transform first, then the model-view matrix.
+			AttachmentMatrix.mul(matrix, Attachment.Transform);
+			Attachment.Visual->getVisData().marker = u32(-1);
+			::Render->set_Transform(&AttachmentMatrix);
+			::Render->add_Visual(Attachment.Visual, true);
+		}
+		::Render->set_Transform(&matrix);
 
 		Fcolor static_color { };
 		static_color.set(GetTextureColor());
@@ -347,6 +417,7 @@ void CUI3dStatic::SetVisual(IRenderVisual* pVisual)
 
 void CUI3dStatic::ReleaseVisual()
 {
+	ClearAllAttachments();
 	if (pCurrentVisual)
 	{
 		if (IsCachedIcon)

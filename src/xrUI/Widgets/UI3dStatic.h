@@ -48,6 +48,24 @@ public:
 	IRenderVisual* GetVisual();
 	void SetBonesVisible(IKinematics* pVisual);
 
+	// Project a model-space point to absolute UI coordinates (0..UI_BASE_WIDTH/HEIGHT),
+	// using the model-view matrix of the last Draw.
+	bool ModelToUI(const Fvector& ModelPos, Fvector2& OutUI) const;
+	const Fmatrix& GetAttachmentTransform(int Index = 0) const { return Attachments[Index].Transform; }
+
+	// Extra visuals drawn with the main model (held item, torch, hand device...).
+	// The visuals are borrowed: the caller keeps ownership. Transform is relative to model space.
+	static constexpr int AttachmentCount = 3;
+	void SetAttachment(int Index, IRenderVisual* Visual, const Fmatrix& LocalTransform);
+	void ClearAttachment(int Index);
+	void ClearAllAttachments();
+	void SetAttachment(IRenderVisual* Visual, const Fmatrix& LocalTransform) { SetAttachment(0, Visual, LocalTransform); }
+	void ClearAttachment() { ClearAttachment(0); }
+
+	// Keeps the fit bounds stable (no re-fit jitter when the pose changes every frame).
+	void FreezeBounds();
+	void ReleaseBounds();
+
 protected:
 	static Fbox GetModelBounds(IRenderVisual& Visual, const Fmatrix& Rotation, bool IncludeBonesWithoutShapes = false);
 	Fvector2 GetIconViewportSize(const Fvector2& Size) const;
@@ -67,4 +85,15 @@ protected:
 	Fvector2 IconOffset{};
 	bool AlignIconLeft = false;
 	bool UseGeometryBounds = false;
+
+	struct SAttachment
+	{
+		IRenderVisual* Visual = nullptr;
+		Fmatrix Transform = Fidentity;
+	};
+	SAttachment Attachments[AttachmentCount];
+	bool UseFixedBounds = false;
+	Fbox FixedBounds;
+	Fmatrix LastDrawMatrix = Fidentity;
+	bool bHasLastDrawMatrix = false;
 };

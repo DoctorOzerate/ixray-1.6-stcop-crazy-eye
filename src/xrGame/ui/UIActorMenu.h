@@ -12,6 +12,7 @@
 #include <WeaponMagazined.h>
 
 class CUICharacterInfo;
+class CUIActorPreviewWnd;
 class CUIDragDropListEx;
 class CUIDragDropReferenceList;
 class CUICellItem;
@@ -44,6 +45,7 @@ protected:
 	ui_actor_state_wnd*			m_ActorStateInfo;
 	CUICharacterInfo*			m_ActorCharacterInfo;
 	CUICharacterInfo*			m_PartnerCharacterInfo;
+	CUIActorPreviewWnd*			m_ActorPreview = nullptr;
 
 	CUIDragDropListEx*			m_pInventoryBeltList;
 	CUIDragDropListEx*			m_pInventoryBagList;

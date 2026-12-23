@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "UIActorMenu.h"
+#include "UIActorPreviewWnd.h"
 #include "../Inventory.h"
 #include "../InventoryOwner.h"
 #include "UIInventoryUtilities.h"
@@ -67,12 +68,24 @@ void CUIActorMenu::InitInventoryMode()
 
 	SetAreaSelectionTo(m_pInventoryBagList);
 
+	if (m_ActorPreview != nullptr)
+	{
+		m_ActorPreview->Show(true);
+		m_ActorPreview->ResetView();
+		if (m_pActorInvOwner != nullptr)
+			m_ActorPreview->SetCaptionText(m_pActorInvOwner->Name());
+		m_ActorPreview->RefreshVisual(true);
+	}
+
 	VERIFY(CurrentGameUI());
 	CurrentGameUI()->UIMainIngameWnd->ShowZoneMap(true);
 }
 
 void CUIActorMenu::DeInitInventoryMode()
 {
+	if (m_ActorPreview != nullptr)
+		m_ActorPreview->Show(false);
+
 	m_pTrashList->Show(false);
 	if (m_clock_value)
 		m_clock_value->Show(false);

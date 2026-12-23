@@ -33,6 +33,7 @@
 #include "../../xrUI/UICursor.h"
 #include "UICellItem.h"
 #include "UICharacterInfo.h"
+#include "UIActorPreviewWnd.h"
 #include "UIItemInfo.h"
 #include "UIDragDropListEx.h"
 #include "UIDragDropReferenceList.h"
@@ -95,6 +96,8 @@ void CUIActorMenu::ReloadActorInfo()
 		m_ActorCharacterInfo->ClearInfo();
 		m_ActorCharacterInfo->InitCharacter(m_pActorInvOwner);
 	}
+	if (m_ActorPreview != nullptr && m_ActorPreview->IsShown())
+		m_ActorPreview->RefreshVisual(true);
 }
 
 void CUIActorMenu::SetPartner(CInventoryOwner* io)
@@ -308,6 +311,13 @@ void CUIActorMenu::Update()
 	case mmInventory:
 		{
 			UpdateConditionProgressBars();
+
+			if (m_ActorPreview != nullptr)
+			{
+				m_ActorPreview->Tick();
+				// ReloadActorInfo is not always called when the outfit visual changes.
+				m_ActorPreview->RefreshVisual();
+			}
 
 			if (m_clock_value)
 			{
