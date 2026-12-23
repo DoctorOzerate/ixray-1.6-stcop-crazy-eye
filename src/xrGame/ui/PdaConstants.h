@@ -70,6 +70,7 @@ constexpr const char* GetStat = "pda.get_stat";
 constexpr const char* GetMaxMemberCount = "pda.get_max_member_count";
 constexpr const char* GetMaxResource = "pda.get_max_resource";
 constexpr const char* GetMaxPower = "pda.get_max_power";
+constexpr const char* GetFactionWarDefaultPair = "pda.get_faction_war_default_pair";
 constexpr const char* GetValuableArtifactIcon = "pda.get_valuable_artifact_icon";
 constexpr const char* GetMonsterBack = "pda.get_monster_back";
 constexpr const char* GetMonsterIcon = "pda.get_monster_icon";
@@ -143,4 +144,3 @@ struct STaskWndFeatures
 };
 
 STaskWndFeatures DetectTaskWndFeatures(CUIXml& xml);
-

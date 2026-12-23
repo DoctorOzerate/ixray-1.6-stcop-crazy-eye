@@ -422,6 +422,8 @@ void CUIPdaWnd::Init()
 		CUIXmlInit::InitStatic(uiXml, "old_section_static", 0, m_oldSectionImage);
 	}
 
+	UpdateFactionWarTabVisibility();
+
 	const static bool shouldRearrangeButtons = EngineExternal()[EEngineExternalUI::PdaRearrangeTabButtons];
 	if (shouldRearrangeButtons)
 	{
@@ -474,6 +476,7 @@ void CUIPdaWnd::Show(bool status)
 	if(status)
 	{
 		UpdateEncyclopediaTabVisibility();
+		UpdateFactionWarTabVisibility();
 		UI().GetUICursor().m_static->SetWidth(UI().GetUICursor().m_width_initial * CHudPdaAnimator::GetPDAScreen_kx());
 		InventoryUtilities::SendInfoToActor	(PdaActorInfo::Show);
 		UpdateLocationName();
@@ -589,6 +592,7 @@ void CUIPdaWnd::SetCaptionWithOptionalLocation(const char* baseText)
 void CUIPdaWnd::Update()
 {
 	UpdateEncyclopediaTabVisibility();
+	UpdateFactionWarTabVisibility();
 	inherited::Update();
 	if (m_pActiveDialog)
 		m_pActiveDialog->Update();
@@ -861,6 +865,63 @@ void CUIPdaWnd::UpdateEncyclopediaTabVisibility()
 		enc_btn->Enable(false);
 		enc_btn->Show(false);
 	}
+	RearrangeVisibleTabs();
+}
+
+void CUIPdaWnd::UpdateFactionWarTabVisibility()
+{
+	if (!UITabControl)
+	{
+		return;
+	}
+
+	CUITabButton* warButton = UITabControl->GetButtonById(ResolveTabId(PdaSectionId::FractionWar));
+	if (!warButton)
+	{
+		return;
+	}
+
+	const bool shouldShow = (pUIFactionWarWnd != nullptr) && CUIFactionWarWnd::IsTabVisibleNow();
+	const bool isShown = warButton->IsShown();
+	if (shouldShow == isShown)
+	{
+		if (shouldShow && !warButton->IsEnabled())
+		{
+			warButton->Enable(true);
+		}
+		return;
+	}
+
+	if (shouldShow)
+	{
+		warButton->Show(true);
+		warButton->Enable(true);
+		Msg("[FACTION_WAR] tab revealed (appear_by_info)");
+	}
+	else
+	{
+		const bool wasActive = pUIFactionWarWnd != nullptr && m_pActiveDialog == pUIFactionWarWnd;
+		warButton->Enable(false);
+		warButton->Show(false);
+
+		if (wasActive)
+		{
+			TABS_VECTOR* buttons = UITabControl->GetButtonsVector();
+			if (buttons)
+			{
+				for (CUITabButton* button : *buttons)
+				{
+					if (button && button != warButton && button->IsShown())
+					{
+						SetActiveSubdialog(button->m_btn_id);
+						UITabControl->SetActiveTab(button->m_btn_id);
+						break;
+					}
+				}
+			}
+		}
+	}
+
 	RearrangeVisibleTabs();
 }
 

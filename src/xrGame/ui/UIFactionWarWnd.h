@@ -91,10 +91,14 @@ private:
 	int					m_max_member_count;
 	float				m_max_resource;
 	float				m_max_power;
+	bool				m_actor_in_faction = false;
 
 public:
 						CUIFactionWarWnd		();
 	virtual				~CUIFactionWarWnd		();
+
+	static bool			IsEnabledInConfig		();
+	static bool			IsTabVisibleNow			();
 
 	virtual void		SendMessage				( CUIWindow* pWnd, s16 msg, void* pData );
 	virtual void 		Show					( bool status );
@@ -127,4 +131,3 @@ protected:
 			void		TurnLeft				(bool loop = false);
 			void		TurnRight				(bool loop = false);
 }; // class CUIFactionWarWnd
-

@@ -102,7 +102,7 @@ public:
 	virtual CUIWindow* ui_cast_window() { return this; }
 
 public:
-							CUIPdaWnd			();
+	CUIPdaWnd			();
 	virtual					~CUIPdaWnd			();
 
 	void ResetCursor();
@@ -126,6 +126,7 @@ public:
 			void			SetActiveCaption	();
 			void			SetCaption			(const char* text);
 			void			UpdateEncyclopediaTabVisibility();
+			void			UpdateFactionWarTabVisibility();
 			void			InitTabLayoutMetrics();
 			void			RearrangeVisibleTabs();
 			void			UpdateEncyclopediaBackground();

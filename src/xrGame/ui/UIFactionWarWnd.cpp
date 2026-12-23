@@ -8,12 +8,15 @@
 #include "StdAfx.h"
 #include "pch_script.h"
 #include "UIFactionWarWnd.h"
+#include <string>
+#include <vector>
 #include "../../xrEngine/xr_input.h"
 #include "../../xrUI/UIXmlInit.h"
 #include "../../xrUI/Widgets/UIProgressBar.h"
 #include "../../xrUI/Widgets/UIFrameLineWnd.h"
 #include "../../xrUI/UIHelper.h"
 #include "../../xrUI/UICursor.h"
+#include "../../xrCore/xr_ini.h"
 #include "FactionState.h"
 #include "UIPdaWnd.h"
 #include "UICharacterInfo.h"
@@ -23,6 +26,97 @@
 #include "../Actor.h"
 #include "../ai_space.h"
 #include "../../xrScripts/script_engine.h"
+
+namespace
+{
+	struct SFactionWarConfig
+	{
+		bool Loaded = false;
+		bool Enabled = true;
+		std::vector<std::string> AppearByInfo;
+	};
+
+	SFactionWarConfig g_FactionWarConfig;
+
+	std::string TrimFactionWarConfigValue(const std::string& src)
+	{
+		size_t first = 0;
+		size_t last = src.size();
+		while (first < last && (src[first] == ' ' || src[first] == '\t' || src[first] == '\r' || src[first] == '\n'))
+		{
+			++first;
+		}
+		while (last > first && (src[last - 1] == ' ' || src[last - 1] == '\t' || src[last - 1] == '\r' || src[last - 1] == '\n'))
+		{
+			--last;
+		}
+		return src.substr(first, last - first);
+	}
+
+	void LoadFactionWarConfigIfNeeded()
+	{
+		if (g_FactionWarConfig.Loaded)
+		{
+			return;
+		}
+		g_FactionWarConfig.Loaded = true;
+
+		string_path configPath;
+		FS.update_path(configPath, "$game_config$", "plugins\\koster_faction_war.ltx");
+		if (!FS.exist(configPath))
+		{
+			Msg("![FACTION_WAR] config plugins\\koster_faction_war.ltx not found, tab is disabled");
+			g_FactionWarConfig.Enabled = false;
+			return;
+		}
+
+		CInifile* ini = new CInifile(configPath, TRUE, TRUE, FALSE);
+		if (ini->section_exist("koster_faction_war") && ini->line_exist("koster_faction_war", "enabled"))
+		{
+			g_FactionWarConfig.Enabled = ini->r_bool("koster_faction_war", "enabled");
+		}
+		if (ini->section_exist("appear_by_info"))
+		{
+			for (u32 i = 0;; ++i)
+			{
+				LPCSTR key = nullptr;
+				LPCSTR value = nullptr;
+				if (!ini->r_line("appear_by_info", i, &key, &value))
+				{
+					break;
+				}
+				const std::string info = TrimFactionWarConfigValue(key ? key : "");
+				if (!info.empty())
+				{
+					g_FactionWarConfig.AppearByInfo.push_back(info);
+				}
+			}
+		}
+		xr_delete(ini);
+
+		Msg("[FACTION_WAR] config loaded: enabled=%d, appear_by_info=%u",
+			g_FactionWarConfig.Enabled ? 1 : 0, (u32)g_FactionWarConfig.AppearByInfo.size());
+	}
+
+	bool ReadFactionPairText(const char* value, shared_str& our, shared_str& enemy)
+	{
+		if (!value || _GetItemCount(value) != 2)
+		{
+			return false;
+		}
+		char ourFaction[128] = {};
+		char enemyFaction[128] = {};
+		_GetItem(value, 0, ourFaction, sizeof(ourFaction));
+		_GetItem(value, 1, enemyFaction, sizeof(enemyFaction));
+		if (!ourFaction[0] || !enemyFaction[0] || xr_strcmp(ourFaction, "none") == 0 || xr_strcmp(enemyFaction, "none") == 0)
+		{
+			return false;
+		}
+		our._set(ourFaction);
+		enemy._set(enemyFaction);
+		return true;
+	}
+}
 
 CUIFactionWarWnd::CUIFactionWarWnd()
 {
@@ -43,6 +137,7 @@ void CUIFactionWarWnd::Reset()
 	m_max_resource     = 100;
 	m_max_power        = 100;
 	m_war_states_dx    = 0.0f;
+	m_war_states_xcenter = 0.0f;
 	hint_wnd           = nullptr;
 	m_tc_pos.set       ( 0.0f, 0.0f );
 	m_td_pos.set       ( 0.0f, 0.0f );
@@ -52,6 +147,37 @@ void CUIFactionWarWnd::Reset()
 
 	m_background2 = nullptr;
 	m_center_background2 = nullptr;
+}
+
+bool CUIFactionWarWnd::IsEnabledInConfig()
+{
+	LoadFactionWarConfigIfNeeded();
+	return g_FactionWarConfig.Enabled;
+}
+
+bool CUIFactionWarWnd::IsTabVisibleNow()
+{
+	LoadFactionWarConfigIfNeeded();
+	if (!g_FactionWarConfig.Enabled)
+	{
+		return false;
+	}
+	if (g_FactionWarConfig.AppearByInfo.empty())
+	{
+		return true;
+	}
+	if (!g_actor)
+	{
+		return false;
+	}
+	for (const std::string& info : g_FactionWarConfig.AppearByInfo)
+	{
+		if (Actor()->HasInfo(shared_str(info.c_str())))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void CUIFactionWarWnd::Init()
@@ -213,9 +339,9 @@ void CUIFactionWarWnd::SendMessage( CUIWindow* pWnd, s16 msg, void* pData )
 
 void CUIFactionWarWnd::Show( bool status )
 {
-	if ( status )
+	if ( status && !InitFactions() )
 	{
-		InitFactions();
+		ShowInfo(false);
 	}
 	for ( u8 i = 0; i < max_war_state; ++i )
 	{
@@ -244,12 +370,31 @@ void CUIFactionWarWnd::Update()
 
 bool CUIFactionWarWnd::InitFactions()
 {
-	shared_str our, enemy;
-	if ( !CUICharacterInfo::get_actor_community( &our, &enemy ) )
+	if (!g_actor)
 	{
 		return false;
 	}
-	
+
+	shared_str our, enemy;
+	m_actor_in_faction = CUICharacterInfo::get_actor_community(&our, &enemy)
+		&& our.size() > 0 && enemy.size() > 0
+		&& xr_strcmp(our.c_str(), "none") != 0 && xr_strcmp(our.c_str(), "actor") != 0
+		&& xr_strcmp(enemy.c_str(), "none") != 0 && xr_strcmp(enemy.c_str(), "actor") != 0;
+
+	if (!m_actor_in_faction)
+	{
+		// A neutral actor has no faction of their own. The Lua side picks the
+		// leading simulation faction and its rival so the tab still shows the
+		// current balance of power instead of an empty or fatal screen.
+		const char* defaultPair = nullptr;
+		if (!PdaScriptBridge::TryCall(PdaScript::GetFactionWarDefaultPair, defaultPair)
+			|| !ReadFactionPairText(defaultPair, our, enemy))
+		{
+			our._set("stalker");
+			enemy._set("bandit");
+		}
+	}
+
 	m_our_faction.set_faction_id2( our );
 	m_enemy_faction.set_faction_id2( enemy );
 
@@ -267,10 +412,8 @@ void CUIFactionWarWnd::UpdateInfo()
 			{
 				return;
 			}
-			else
-			{
-				R_ASSERT2(0, "Actor`s faction is unknown!");
-			}
+			ShowInfo(false);
+			return;
 		}
 	}
 	m_max_member_count = get_max_member_count();
@@ -287,7 +430,7 @@ void CUIFactionWarWnd::UpdateInfo()
 	m_target_desc->SetWndPos( pos );
 	m_target_desc->SetText( m_our_faction.get_target_desc() );
 
-	if ( m_enemy_faction.get_faction_id2().size() == 0 || m_our_faction.member_count == 0 || xr_strlen( m_our_faction.get_name() )==0 )
+	if ( m_enemy_faction.get_faction_id2().size() == 0 || xr_strlen( m_our_faction.get_name() ) == 0 )
 	{
 		ShowInfo( false );
 		return;
@@ -362,7 +505,8 @@ void CUIFactionWarWnd::set_amount_our_bonus( int value )
 		m_our_bonuces[i]->TextItemControl()->SetTextColor( color_rgba( 255, 255, 255, 70) );
 	}
 	constexpr u32 cr = color_rgba( 0, 255, 0, 255);
-	for ( int i = 0; i < value; ++i )
+	const int clamped = (value < 0) ? 0 : ((value > max_bonuce) ? max_bonuce : value);
+	for ( int i = 0; i < clamped; ++i )
 	{
 		m_our_bonuces[i]->TextItemControl()->SetTextColor( cr );
 	}
@@ -375,7 +519,8 @@ void CUIFactionWarWnd::set_amount_enemy_bonus( int value )
 		m_enemy_bonuces[i]->TextItemControl()->SetTextColor( color_rgba( 255, 255, 255, 70) );
 	}
 	constexpr u32 cr = color_rgba( 0, 255, 0, 255);
-	for ( int i = 0; i < value; ++i )
+	const int clamped = (value < 0) ? 0 : ((value > max_bonuce) ? max_bonuce : value);
+	for ( int i = 0; i < clamped; ++i )
 	{
 		m_enemy_bonuces[i]->TextItemControl()->SetTextColor( cr );
 	}
