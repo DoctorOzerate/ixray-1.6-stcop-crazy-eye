@@ -499,6 +499,13 @@ bool CUICharacterInfo::get_actor_community( shared_str* our, shared_str* enemy )
 	shared_str const& actor_team = Actor()->CharacterInfo().Community().id();
 
     const char* vs_teams = READ_IF_EXISTS(pSettings, r_string, "actor_communities", actor_team.c_str(), nullptr);
+    if (!vs_teams && xr_strcmp(actor_team.c_str(), "actor") != 0 && xr_strcmp(actor_team.c_str(), "none") != 0
+        && strncmp(actor_team.c_str(), "actor_", 6) != 0)
+    {
+        string64 actor_key;
+        xr_sprintf(actor_key, sizeof(actor_key), "actor_%s", actor_team.c_str());
+        vs_teams = READ_IF_EXISTS(pSettings, r_string, "actor_communities", actor_key, nullptr);
+    }
     if (!vs_teams || _GetItemCount(vs_teams) != 2)
 	{
 		return false;

@@ -1,3 +1,4 @@
+extern bool g_koster_dotmarks_enabled;
 #include "StdAfx.h"
 #include "Actor.h"
 #include "Inventory.h"
@@ -151,16 +152,17 @@ void CActor::PickupModeUpdate(CInventoryItem* DirectItem, const SPickParam& Aim)
 		return;
 	}
 
+	const bool AssistedPickup = g_b_COD_PickUpMode && !g_koster_dotmarks_enabled; // KOSTER
 	const bool SinglePlayer = IsGameTypeSingle();
 	CInventoryItem* Item = SinglePlayer ? DirectItem : nullptr;
-	if (g_b_COD_PickUpMode && !Item)
+	if (AssistedPickup && !Item)
 	{
 		Item = FindAssistedPickupItem(Aim, SinglePlayer);
 	}
 
 	if (MainWindow)
 	{
-		MainWindow->SetPickUpItem(g_b_COD_PickUpMode ? Item : nullptr);
+		MainWindow->SetPickUpItem(AssistedPickup ? Item : nullptr);
 	}
 
 	if (!pPickup->GetPickupMode())
@@ -173,7 +175,7 @@ void CActor::PickupModeUpdate(CInventoryItem* DirectItem, const SPickParam& Aim)
 		CGameObject* Object = &Item->object();
 		const u16 ItemID = Object->ID();
 		CUsableScriptObject* Usable = Object->cast_usable_script_object();
-		if (Usable && (g_b_COD_PickUpMode ? (!m_pUsableObject || Usable == m_pUsableObject) : !Usable->nonscript_usable()))
+		if (Usable && (AssistedPickup ? (!m_pUsableObject || Usable == m_pUsableObject) : !Usable->nonscript_usable()))
 		{
 			Usable->use(this);
 		}
@@ -190,7 +192,7 @@ void CActor::PickupModeUpdate(CInventoryItem* DirectItem, const SPickParam& Aim)
 
 	if (SinglePlayer)
 	{
-		pPickup->RenderInfo();
+		if (!g_koster_dotmarks_enabled) pPickup->RenderInfo();
 	}
 }
 
@@ -367,4 +369,3 @@ void CActor::Feel_Grenade_Update(float rad)
 
 	HUD().Update_GrenadeView(pos_actor);
 }
-

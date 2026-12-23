@@ -39,6 +39,7 @@
 #include "space_restrictor.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "../xrEngine/xr_collide_form.h"
 #include "ActorCondition.h"
 #include "player_hud.h"
 #include "../xrEngine/XR_IOConsole.h"
@@ -1093,6 +1094,7 @@ void spawn_section(const char* sSection, Fvector3 vPosition, u32 LevelVertexID, 
 }
 
 #include "HUDManager.h"
+#include "HUDTarget.h"
 //ability to get the target game_object at crosshair
 CScriptGameObject* g_get_target_obj()
 {
@@ -1567,6 +1569,79 @@ Fvector2 World2Ui(Fvector pos, bool hud)
 	y /= heightFk;
 
 	return { x, y };
+}
+
+// KOSTER: id предмета (inventory item), на который реально смотрит прицел (HUD ray pick)
+u16 koster_aim_item_id()
+{
+    const SPickParam& Aim = HUD().GetCurrentRayPick();
+    if (Aim.RQ.O)
+    {
+        CGameObject* go = Aim.RQ.O->cast_game_object();
+        if (go)
+        {
+            CInventoryItem* it = go->cast_inventory_item();
+            if (it) return it->object().ID();
+        }
+    }
+	return 0;
+}
+// KOSTER: id любого CGameObject под прицелом (дотмарки ящиков/дверей/костров, не только предметов)
+u16 koster_aim_target_id()
+{
+	const SPickParam& Aim = HUD().GetCurrentRayPick();
+	if (Aim.RQ.O)
+	{
+		CGameObject* go = Aim.RQ.O->cast_game_object();
+		if (go) return go->ID();
+	}
+	return 0;
+}
+// KOSTER: одноразовая блокировка штатного подбора предмета по F ("удерживай F" -> использовать)
+bool g_koster_block_use = false;
+void koster_block_use_script(bool v)
+{
+	g_koster_block_use = v;
+}
+
+// KOSTER: задать сферическую форму зоны (поставленные костры — радиус 0.85, как в оригинальном моде).
+// Меняет форму и у серверного объекта ALife, и у уже созданного клиентского объекта (если он онлайн).
+bool koster_set_zone_radius(u16 id, float radius)
+{
+	bool ok = false;
+	if (ai().get_alife())
+	{
+		CSE_ALifeDynamicObject* se = ai().alife().objects().object(id, false);
+		CSE_ALifeSpaceRestrictor* sr = se ? smart_cast<CSE_ALifeSpaceRestrictor*>(se) : nullptr;
+		if (sr)
+		{
+			CShapeData::shape_def sh;
+			sh.type = CShapeData::cfSphere;
+			sh.data.sphere.P.set(0.f, 0.f, 0.f);
+			sh.data.sphere.R = radius;
+			sr->assign_shapes(&sh, 1);
+			ok = true;
+		}
+	}
+	CObject* net_obj = Level().Objects.net_Find(id);
+	CGameObject* go = net_obj ? net_obj->cast_game_object() : nullptr;
+	if (go)
+	{
+		CSpaceRestrictor* restr = go->cast_restrictor();
+		ICollisionForm* cf = restr ? restr->collidable.model : nullptr;
+		CCF_Shape* shape = cf ? cf->cast_shape() : nullptr;
+		if (shape)
+		{
+			shape->Shapes().clear();
+			Fsphere s;
+			s.P.set(0.f, 0.f, 0.f);
+			s.R = radius;
+			shape->add_sphere(s);
+			shape->ComputeBounds();
+			ok = true;
+		}
+	}
+	return ok;
 }
 
 void jump_level(const Fvector& m_position, u32 m_level_vertex_id, GameGraph::_GRAPH_ID m_game_vertex_id, const Fvector& m_angles)
@@ -2299,6 +2374,10 @@ void CLevel::script_register(lua_State *L)
 			def("current_language",		&current_language),
 			def("reload_language", &ReloadLanguage),
 			def("world2ui", &World2Ui),
+	def("koster_block_use", &koster_block_use_script),
+	def("koster_aim_item_id", &koster_aim_item_id),
+	def("koster_aim_target_id", &koster_aim_target_id),
+	def("koster_set_zone_radius", &koster_set_zone_radius),
 			def("jump_level", &jump_level)
 	];
 }

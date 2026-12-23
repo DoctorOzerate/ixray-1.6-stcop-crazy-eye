@@ -163,6 +163,20 @@ u32 particles_workers_count = 1;
 extern bool g_autosaves_enabled;
 extern int g_autosaves_interval;
 
+// KOSTER: глобальный переключатель "меток в воздухе" (Настройки -> вкладка "Игра")
+bool g_koster_dotmarks_enabled = true;
+bool g_koster_dotmarks_distance = false;
+
+// KOSTER: Placeable Campfires — настройки (окно «Опции мода»)
+float g_koster_cf_radius = 3.0f;
+float g_koster_cf_dot_diff = 0.4f;
+bool g_koster_cf_delete_on_transition = true;
+bool g_koster_cf_delete_on_load = false;
+// KOSTER: Cozy Campfires (115) — медленный реген здоровья у зажжённого костра
+bool g_koster_cf_regen = true;
+// KOSTER: сохранение только у зажжённого костра (по умолчанию выключено)
+bool g_koster_campfire_saves = false;
+
 void register_mp_console_commands();
 //-----------------------------------------------------------
 
@@ -590,7 +604,8 @@ public:
 		if (!xr_strlen(S)) {
 
 			++m_iQuickSave;
-			xr_sprintf(S, "%s - %s [%i]", Core.UserName, g_pStringTable->translate("quicksave").c_str(), m_iQuickSave);
+			const char* ActorName = (g_actor && g_actor->Name() && *g_actor->Name()) ? g_actor->Name() : Core.UserName;
+			xr_sprintf(S, "%s - %s [%i]", ActorName, g_pStringTable->translate("quicksave").c_str(), m_iQuickSave);
 			if (m_iQuickSave >= m_iQuickSavesCount)
 			{
 				m_iQuickSave = 0;
@@ -3071,6 +3086,18 @@ void CCC_RegisterCommands()
 	CMD2(CCC_Boolean, "g_autosaves_enabled", &g_autosaves_enabled);
 	CMD4(CCC_Integer, "g_autosaves_interval", &g_autosaves_interval, 1, 120);
 
+	// KOSTER: "Метки взаимодействия в воздухе" (Настройки -> вкладка "Игра")
+	CMD2(CCC_Boolean, "koster_dotmarks", &g_koster_dotmarks_enabled);
+	CMD2(CCC_Boolean, "koster_dotmarks_distance", &g_koster_dotmarks_distance);
+
+	// KOSTER: Placeable Campfires — настройки (окно «Опции мода»)
+	CMD4(CCC_Float, "koster_cf_radius", &g_koster_cf_radius, 0.5f, 5.0f);
+	CMD4(CCC_Float, "koster_cf_dot_diff", &g_koster_cf_dot_diff, 0.1f, 5.0f);
+	CMD2(CCC_Boolean, "koster_cf_delete_on_transition", &g_koster_cf_delete_on_transition);
+	CMD2(CCC_Boolean, "koster_cf_delete_on_load", &g_koster_cf_delete_on_load);
+	CMD2(CCC_Boolean, "koster_cf_regen", &g_koster_cf_regen);
+	CMD2(CCC_Boolean, "koster_campfire_saves", &g_koster_campfire_saves);
+
 	extern float bullet_manager_time_factor;
 	CMD4(CCC_Float, "bullet_manager_time_factor", &bullet_manager_time_factor, EPS_L, 10.f);
 
@@ -3111,4 +3138,3 @@ void CCC_RegisterCommands()
 	register_mp_console_commands();
 #endif // XR_MP_BUILD
 }
-

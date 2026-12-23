@@ -1,3 +1,4 @@
+extern bool g_koster_dotmarks_enabled;
 #include "StdAfx.h"
 #include "HUDTarget.h"
 #include "../xrEngine/GameMtlLib.h"
@@ -262,7 +263,7 @@ void CHUDTarget::Render()
 				}
 				accumulatedTime += SHOW_INFO_SPEED * Device.fTimeDelta;
 			}
-			else if (l_pI && our_inv_owner && Actor->IsInPickupReach(*PP.RQ.O, PP.HitPosition, PP.RayOrigin) && l_pI->NameItem() && l_pI->CanTake())
+			else if (!g_koster_dotmarks_enabled && l_pI && our_inv_owner && Actor->IsInPickupReach(*PP.RQ.O, PP.HitPosition, PP.RayOrigin) && l_pI->NameItem() && l_pI->CanTake())
 			{
 				targetFont->SetColor(subst_alpha(C, static_cast<u32>(lerp(0.f, 255.f, accumulatedTime))));
 				targetFont->OutNext("%s", l_pI->NameItem());

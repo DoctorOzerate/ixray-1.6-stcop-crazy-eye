@@ -508,6 +508,21 @@ void CUIEncyclopediaWnd::InitControls()
 	border->SetAutoDelete(true);
 	AttachChild(border);
 
+	// KOSTER: HD-HUD-оформление энциклопедии — опциональные статические элементы
+	// decor1..decor8 из XML (шапки панелей, подписи разделов и т.п.).
+	// Рисуются поверх рамок, но под списками/текстом.
+	for (int i = 1; i <= 8; ++i)
+	{
+		string64 decor_path;
+		xr_sprintf(decor_path, sizeof(decor_path), "decor%d", i);
+		if (!uiXml.NavigateToNode(decor_path, 0))
+			continue;
+		CUIStatic* decor = new CUIStatic();
+		CUIXmlInit::InitStatic(uiXml, decor_path, 0, decor);
+		decor->SetAutoDelete(true);
+		AttachChild(decor);
+	}
+
 	CUIStatic* caption = new CUIStatic();
 	CUIXmlInit::InitStatic(uiXml, "frame1:caption", 0, caption);
 	caption->SetAutoDelete(true);
@@ -996,9 +1011,18 @@ void CUIEncyclopediaWnd::ShowArticle(const std::string& section)
 	if (Device.Width > 0)
 		x_coefficient = ((float)Device.Height / (float)Device.Width) / (768.0f / 1024.0f);
 
+	// KOSTER: картинка статьи по центру области скролла.
+	// CUIScrollView::RecalcSize() ставит контейнеру x = m_rightIndent (0), поэтому центрируем
+	// саму картинку внутри контейнера — её позицию scroll не пересчитывает.
+	float image_display_width = image_width * x_coefficient;
+	float scroll_width = m_scroll->GetWidth();
+	float image_x = 0.0f;
+	if (scroll_width > image_display_width)
+		image_x = (scroll_width - image_display_width) * 0.5f;
+	m_image->SetWndPos(Fvector2().set(image_x, m_image->GetWndPos().y));
 	m_image_container->SetWndPos(Fvector2().set(0.0f, 0.0f));
 	m_image_container->SetWndSize(Fvector2().set(image_width, image_height + image_offset));
-	m_image->SetWndSize(Fvector2().set(image_width * x_coefficient, image_height));
+	m_image->SetWndSize(Fvector2().set(image_display_width, image_height));
 	m_image->SetStretchTexture(true);
 	m_image->InitTexture((section + "_image").c_str(), false);
 

@@ -227,7 +227,10 @@ bool CALifeUpdateManager::change_level	(NET_Packet &net_packet)
 	}
 
 	string256						autosave_name;
-	xr_strconcat(autosave_name,Core.UserName," - ", g_pStringTable->translate("autosave").c_str());
+	{
+		const char*					ActorName = (g_actor && g_actor->Name() && *g_actor->Name()) ? g_actor->Name() : Core.UserName;
+		xr_strconcat(autosave_name,ActorName," - ", g_pStringTable->translate("autosave").c_str());
+	}
 	const char*							temp0 = strstr(**m_server_command_line,"/");
 	VERIFY							(temp0);
 	string256						temp;

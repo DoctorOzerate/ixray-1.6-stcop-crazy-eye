@@ -1,3 +1,5 @@
+extern bool g_koster_dotmarks_enabled;
+extern bool g_koster_block_use;
 #include "StdAfx.h"
 #include "Actor.h"
 #include "PickupManager.h"
@@ -643,7 +645,7 @@ void CActor::IR_OnKeyboardHold(int dik)
 
 		}break;
 		case kUSE:
-			UpdatePickupMode();
+			if (!g_koster_dotmarks_enabled) UpdatePickupMode();
 			break;
 	}
 
@@ -2341,8 +2343,15 @@ void CActor::MakeThrowGrenade()
 	}
 }
 
+extern bool g_koster_block_use;
+
 void CActor::UpdatePickupMode()
 {
+	if (g_koster_block_use)
+	{
+		// флаг держится, пока Lua-скрипт не снимет его (удержание F = "использовать")
+		return;
+	}
 	if (g_Alive() && !CurrentGameUI()->TopInputReceiver())
 	{
 		pPickup->SetPickupMode(true);

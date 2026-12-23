@@ -24,8 +24,6 @@ extern const char* alife_section;
 
 CAutosaveManager::CAutosaveManager			()
 {
-	save_str.printf("save %s - %s", Core.UserName, g_pStringTable->translate("autosave").c_str());
-
 	u32							hours,minutes,seconds;
 	const char*						section = alife_section;
 
@@ -80,6 +78,10 @@ void CAutosaveManager::shedule_Update		(u32 dt)
 	}
 		
 	update_autosave_time		();
+	{
+		const char*				ActorName = (g_actor && g_actor->Name() && *g_actor->Name()) ? g_actor->Name() : Core.UserName;
+		save_str.printf("save %s - %s", ActorName, g_pStringTable->translate("autosave").c_str());
+	}
 	execute_console_command_deferred(Console, save_str.c_str());
 }
 

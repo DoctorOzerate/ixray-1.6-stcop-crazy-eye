@@ -1078,6 +1078,10 @@ void CUIMainIngameWnd::RenderQuickInfos()
 		return;
 	}
 
+	// KOSTER: при включённых метках штатный quickhelp ("Поднять предмет (F)") не показываем
+	extern bool g_koster_dotmarks_enabled;
+	if (g_koster_dotmarks_enabled) { UIStaticQuickHelp->SetText(""); return; }
+
 	static CGameObject* LastObject = nullptr;
 	const shared_str& Action = pActor->GetDefaultActionForObject();
 	UIStaticQuickHelp->Show(Action);
@@ -1385,6 +1389,9 @@ void CUIMainIngameWnd::SetPickUpItem	(CInventoryItem* PickUpItem)
 
 void CUIMainIngameWnd::UpdatePickUpItem	()
 {
+	// KOSTER: иконка предмета под прицелом всегда скрыта (её заменяют дотмарки)
+	UIPickUpItemIcon->Show(false);
+	return;
 	if (!m_pPickUpItem || !Level().CurrentViewEntity() || !Level().CurrentViewEntity()->cast_actor()) 
 	{
 		UIPickUpItemIcon->Show(false);
