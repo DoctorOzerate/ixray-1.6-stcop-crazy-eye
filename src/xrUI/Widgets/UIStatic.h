@@ -55,6 +55,7 @@ public:
 	virtual void			OnFocusLost				();
 	bool InitTexture(const char* raster_texture_name, const char* svg_texture_name) override;
 	virtual const char* GetText() { return TextItemControl()->GetText(); }
+	const char* PeekText() const { return m_pTextControl != nullptr ? m_pTextControl->GetText() : ""; }
 	virtual void SetText(const char* txt);
 			void SetTextIfNodeExist(const char* txt);
 	virtual void SetTextST(const char* txt) { TextItemControl()->SetTextST(txt); }

@@ -10,6 +10,7 @@
 #include "Widgets/UIComboBox.h"
 #include "Widgets/UICustomEdit.h"
 #include "Widgets/UITabControl.h"
+#include "Widgets/UITabButton.h"
 #include "Widgets/UIScrollView.h"
 #include "Widgets/UIListWnd.h"
 #include "Widgets/UIFrameLineWnd.h"
@@ -127,8 +128,13 @@ namespace
 		bool ShowAllBounds = false;
 		bool ShowLabels = false;
 		bool ShowUndrawn = false;
+		bool ShowInternalParts = false;
 		bool SnapToGrid = false;
 		float GridSize = 8.0f;
+
+		// Display forest of the widget tree: nearest displayed ancestor -> children in draw order.
+		xr_map<CUIWindow*, xr_vector<CUIWindow*>> TreeChildren;
+		xr_vector<CUIWindow*> TreeRoots;
 
 		bool RectClipboardValid = false;
 		Fvector2 RectClipboardPos = {};
@@ -326,6 +332,8 @@ namespace
 		S.LastTextureName = nullptr;
 		S.ContextMenuWindow = nullptr;
 		S.ContextMenuRequest = false;
+		S.TreeChildren.clear();
+		S.TreeRoots.clear();
 		S.EditAction.clear();
 		S.SavedHistoryLoaded = false;
 
@@ -661,6 +669,96 @@ namespace
 		}
 	}
 
+	bool IsGenericNodeName(const char* Node)
+	{
+		if (Node == nullptr || Node[0] == 0)
+		{
+			return true;
+		}
+
+		static const char* const Generic[] = {
+			"button", "static", "text", "auto_static", "btn_static", "item", "window", "caption", "hint", "frame"
+		};
+
+		for (const char* Token : Generic)
+		{
+			if (_stricmp(Node, Token) == 0)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	// Non-allocating text peek (CUIStatic::GetText() would create CUILines for every empty static).
+	xr_string WidgetTextUtf8(CUIWindow* Window, size_t MaxChars = 48)
+	{
+		CUIStatic* Static = dynamic_cast<CUIStatic*>(Window);
+		if (Static == nullptr)
+		{
+			return xr_string();
+		}
+
+		const char* Raw = Static->PeekText();
+		if (Raw == nullptr || Raw[0] == 0)
+		{
+			return xr_string();
+		}
+
+		const xr_string Utf8 = Platform::ANSI_TO_UTF8(xr_string(Raw));
+		xr_string Clean;
+		size_t Count = 0;
+		bool LastSpace = true;
+
+		for (size_t i = 0; i < Utf8.size();)
+		{
+			const unsigned char Ch = static_cast<unsigned char>(Utf8[i]);
+			size_t Step = 1;
+
+			if ((Ch & 0x80) != 0)
+			{
+				if ((Ch & 0xE0) == 0xC0)
+					Step = 2;
+				else if ((Ch & 0xF0) == 0xE0)
+					Step = 3;
+				else if ((Ch & 0xF8) == 0xF0)
+					Step = 4;
+				if (i + Step > Utf8.size())
+					Step = 1;
+			}
+
+			if (Step == 1 && (Ch < 0x20 || Ch == ' '))
+			{
+				if (!LastSpace)
+				{
+					Clean += ' ';
+					LastSpace = true;
+				}
+				++i;
+				continue;
+			}
+
+			if (Count >= MaxChars)
+			{
+				while (!Clean.empty() && Clean.back() == ' ')
+					Clean.pop_back();
+				Clean += "...";
+				break;
+			}
+
+			Clean.append(Utf8.c_str() + i, Step);
+			++Count;
+			LastSpace = false;
+			i += Step;
+		}
+
+		while (!Clean.empty() && Clean.back() == ' ')
+			Clean.pop_back();
+
+		return Clean;
+	}
+
 	xr_string WindowLabel(CUIWindow* Window)
 	{
 		if (Window->WindowName().size() != 0)
@@ -669,13 +767,59 @@ namespace
 		}
 
 		const char* Node = Window->WindowNodeName().c_str();
+		xr_string NodeLeaf;
 		if (Node != nullptr && Node[0] != 0)
 		{
 			const char* Colon = strrchr(Node, ':');
-			return xr_string(Colon != nullptr ? Colon + 1 : Node);
+			NodeLeaf = Colon != nullptr ? Colon + 1 : Node;
 		}
 
-		return xr_string("(unnamed)");
+		const xr_string Text = WidgetTextUtf8(Window);
+
+		if (CUITabButton* Tab = dynamic_cast<CUITabButton*>(Window))
+		{
+			if (!Text.empty() && Tab->m_btn_id.size() != 0 && xr_strcmp(Text.c_str(), Tab->m_btn_id.c_str()) != 0)
+			{
+				return Text + " [" + Tab->m_btn_id.c_str() + "]";
+			}
+			if (!Text.empty())
+			{
+				return Text;
+			}
+			if (Tab->m_btn_id.size() != 0)
+			{
+				return xr_string(Tab->m_btn_id.c_str());
+			}
+		}
+
+		if (!Text.empty() && (NodeLeaf.empty() || IsGenericNodeName(NodeLeaf.c_str())))
+		{
+			return Text;
+		}
+		if (!NodeLeaf.empty())
+		{
+			return NodeLeaf;
+		}
+		if (!Text.empty())
+		{
+			return Text;
+		}
+
+		const char* Type = TypeName(Window);
+		if (Type != nullptr && strstr(Type, "CUIInteractiveBackground<CUIFrameLineWnd>") != nullptr)
+		{
+			return xr_string("frame background");
+		}
+		if (Type != nullptr && strstr(Type, "CUIInteractiveBackground<CUIFrameWindow>") != nullptr)
+		{
+			return xr_string("frame window background");
+		}
+		if (Type != nullptr && strstr(Type, "CUI_IB_Static") != nullptr)
+		{
+			return xr_string("button background");
+		}
+
+		return xr_string("service part");
 	}
 
 	const char* TypeName(CUIWindow* Window)
@@ -692,6 +836,38 @@ namespace
 		}
 
 		return Raw;
+	}
+
+	// Service parts are unnamed, textless internals of composite widgets: interactive button
+	// backgrounds (CUIInteractiveBackground<...>) and the state visuals they draw directly.
+	// They are listed only with View -> Show internal / service parts; by default a composite
+	// control reads as one tree item (e.g. a PDA tab button instead of button + unnamed frame).
+	bool IsInternalPart(CUIWindow* Window)
+	{
+		if (Window == nullptr)
+		{
+			return false;
+		}
+		if (Window->WindowName().size() != 0 || Window->WindowNodeName().size() != 0)
+		{
+			return false;
+		}
+
+		for (CUIWindow* Probe = Window; Probe != nullptr; Probe = Probe->GetParent())
+		{
+			const char* Type = TypeName(Probe);
+			if (Type != nullptr && (strstr(Type, "CUIInteractiveBackground<") != nullptr || strstr(Type, "CUI_IB_") != nullptr))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	bool IsServicePartHidden(CUIWindow* Window)
+	{
+		return !State().ShowInternalParts && IsInternalPart(Window);
 	}
 
 	bool IsModified(CUIWindow* Window)
@@ -827,6 +1003,10 @@ namespace
 		for (auto It = S.Drawn.rbegin(); It != S.Drawn.rend(); ++It)
 		{
 			CUIWindow* Window = *It;
+			if (IsServicePartHidden(Window))
+			{
+				continue;
+			}
 			const Fvector2 Size = Window->GetWndSize();
 
 			if (Size.x <= 0.0f || Size.y <= 0.0f)
@@ -1694,12 +1874,8 @@ namespace
 			return;
 		}
 
-		if (!S.ShowUndrawn && !S.DrawnSet.contains(Window))
-		{
-			return;
-		}
-
-		const bool HasChildren = !Window->GetChildWndList().empty();
+		const auto ChildrenIt = S.TreeChildren.find(Window);
+		const bool HasChildren = ChildrenIt != S.TreeChildren.end() && !ChildrenIt->second.empty();
 
 		ImGuiTreeNodeFlags Flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
 
@@ -1773,7 +1949,7 @@ namespace
 
 		if (IsOpen && HasChildren)
 		{
-			for (CUIWindow* Child : Window->GetChildWndList())
+			for (CUIWindow* Child : ChildrenIt->second)
 			{
 				if (IsAlive(Child))
 				{
@@ -1782,6 +1958,67 @@ namespace
 			}
 
 			ImGui::TreePop();
+		}
+	}
+
+	// Builds the tree hierarchy by logical ownership: every displayed widget is attached to its
+	// nearest displayed ancestor. Undrawn wrappers that only forward Draw() to their child
+	// (CUIInteractiveBackground draws its current state directly) are transparent here, so the
+	// child stays grouped under the real control instead of becoming an orphan "(unnamed)" root.
+	void RebuildTreeForest()
+	{
+		SDebuggerState& S = State();
+		S.TreeChildren.clear();
+		S.TreeRoots.clear();
+
+		xr_vector<CUIWindow*> Nodes;
+		xr_hash_set<CUIWindow*> NodeSet;
+		auto AddNode = [&Nodes, &NodeSet](CUIWindow* Window)
+		{
+			if (Window == nullptr || !IsAlive(Window) || IsServicePartHidden(Window))
+			{
+				return;
+			}
+			if (NodeSet.insert(Window).second)
+			{
+				Nodes.push_back(Window);
+			}
+		};
+
+		for (CUIWindow* Window : S.Drawn)
+		{
+			AddNode(Window);
+		}
+
+		if (S.ShowUndrawn)
+		{
+			for (CUIWindow* Window : S.Alive)
+			{
+				AddNode(Window);
+			}
+		}
+
+		for (CUIWindow* Window : Nodes)
+		{
+			CUIWindow* LogicalParent = nullptr;
+
+			for (CUIWindow* Parent = Window->GetParent(); Parent != nullptr; Parent = Parent->GetParent())
+			{
+				if (NodeSet.contains(Parent))
+				{
+					LogicalParent = Parent;
+					break;
+				}
+			}
+
+			if (LogicalParent != nullptr)
+			{
+				S.TreeChildren[LogicalParent].push_back(Window);
+			}
+			else
+			{
+				S.TreeRoots.push_back(Window);
+			}
 		}
 	}
 
@@ -1811,7 +2048,7 @@ namespace
 
 			auto Collect = [&](CUIWindow* Window)
 			{
-				if (IsAlive(Window) && !Seen.contains(Window) && MatchesFilter(Window, S.Filter) && MatchesTypeFilter(Window) && (!S.OnlyEdited || IsModified(Window)))
+				if (IsAlive(Window) && !IsServicePartHidden(Window) && !Seen.contains(Window) && MatchesFilter(Window, S.Filter) && MatchesTypeFilter(Window) && (!S.OnlyEdited || IsModified(Window)))
 				{
 					Seen.insert(Window);
 					Found.push_back(Window);
@@ -1853,45 +2090,14 @@ namespace
 			return;
 		}
 
-		xr_hash_set<CUIWindow*> SeenRoots;
+		RebuildTreeForest();
 
-		// Roots among the widgets drawn during the last frame (in draw order).
-		for (CUIWindow* Window : S.Drawn)
+		for (CUIWindow* Root : S.TreeRoots)
 		{
-			CUIWindow* Parent = Window->GetParent();
-
-			if (Parent == nullptr || !S.DrawnSet.contains(Parent))
-			{
-				if (SeenRoots.insert(Window).second)
-				{
-					DrawTree(Window);
-				}
-			}
+			DrawTree(Root);
 		}
 
-		if (S.ShowUndrawn)
-		{
-			// Remaining roots from the full live-window snapshot (hidden or skipped widgets).
-			for (CUIWindow* Window : S.Alive)
-			{
-				if (!IsAlive(Window))
-				{
-					continue;
-				}
-
-				CUIWindow* Parent = Window->GetParent();
-
-				if (Parent == nullptr || !S.AliveSet.contains(Parent))
-				{
-					if (SeenRoots.insert(Window).second)
-					{
-						DrawTree(Window);
-					}
-				}
-			}
-		}
-
-		if (S.Drawn.empty())
+		if (S.TreeRoots.empty())
 		{
 			ImGui::TextDisabled("Nothing was drawn this frame.");
 		}
@@ -3518,7 +3724,7 @@ namespace
 		{
 			for (CUIWindow* Window : S.Drawn)
 			{
-				if (!IsAlive(Window) || Window == S.Selected)
+				if (!IsAlive(Window) || Window == S.Selected || IsServicePartHidden(Window))
 				{
 					continue;
 				}
@@ -3540,7 +3746,7 @@ namespace
 		{
 			for (CUIWindow* Window : S.Drawn)
 			{
-				if (!IsAlive(Window))
+				if (!IsAlive(Window) || IsServicePartHidden(Window))
 				{
 					continue;
 				}
@@ -4943,6 +5149,22 @@ void UIDebugger::Render()
 		S.Selected = nullptr;
 	}
 
+	if (S.Selected != nullptr && IsServicePartHidden(S.Selected))
+	{
+		CUIWindow* Owner = S.Selected->GetParent();
+
+		while (Owner != nullptr && IsServicePartHidden(Owner))
+		{
+			Owner = Owner->GetParent();
+		}
+
+		if (Owner != nullptr && IsAlive(Owner))
+		{
+			S.Selected = Owner;
+			S.RevealSelected = true;
+		}
+	}
+
 	if (S.Hovered != nullptr && !CUIWindow::IsAliveWindow(S.Hovered))
 	{
 		S.Hovered = nullptr;
@@ -5137,6 +5359,8 @@ void UIDebugger::Render()
 			ImGui::Checkbox("Show widget labels", &S.ShowLabels);
 			ImGui::Checkbox("Show ancestor bounds", &S.ShowAncestorBounds);
 			ImGui::Checkbox("Show undrawn / hidden windows in tree", &S.ShowUndrawn);
+			ImGui::Checkbox("Show internal / service parts (backgrounds etc.)", &S.ShowInternalParts);
+			ImGui::SetItemTooltip("Show unnamed service internals such as button backgrounds. Hidden by default so composite controls read as one item.");
 			ImGui::Checkbox("Only edited widgets (flat list)", &S.OnlyEdited);
 			ImGui::Checkbox("Snap to grid", &S.SnapToGrid);
 			ImGui::Checkbox("Snap to sibling edges", &S.SnapToSiblings);
