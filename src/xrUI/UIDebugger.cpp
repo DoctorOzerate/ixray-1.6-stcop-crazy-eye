@@ -68,6 +68,25 @@ namespace
 		CUIWindow* Window = nullptr;
 		SWidgetState Before;
 		SWidgetState After;
+		xr_string Action;
+	};
+
+	// One committed edit shown in the History window and appended to ui_debugger_history.txt.
+	// Text fields are copied so the entry stays readable after ui_reload / widget destruction.
+	struct SHistoryEntry
+	{
+		u32 Seq = 0;
+		xr_string Timestamp;
+		xr_string Action;
+		xr_string WidgetLabel;
+		xr_string WidgetType;
+		xr_string NodePath;
+		xr_string XmlFile;
+		xr_string Summary;
+		CUIWindow* Window = nullptr;
+		SWidgetState Before;
+		SWidgetState After;
+		bool HasState = false;
 	};
 
 	struct SDebuggerState
@@ -86,6 +105,7 @@ namespace
 		// Inspector numeric edit in progress.
 		CUIWindow* EditWindow = nullptr;
 		SWidgetState EditBefore;
+		xr_string EditAction;
 
 		xr_vector<SUndoStep> Undo;
 		xr_vector<SUndoStep> Redo;
@@ -150,6 +170,12 @@ namespace
 		int TreeExpandRequest = 0;
 		bool OnlyEdited = false;
 		bool ShowChanges = false;
+		bool ShowHistory = false;
+		xr_vector<SHistoryEntry> ChangeHistory;
+		u32 NextHistorySeq = 1;
+		int SelectedHistorySeq = 0;
+		xr_vector<xr_string> SavedHistoryLines;
+		bool SavedHistoryLoaded = false;
 
 		// Type filter (index in TypeNames, -1 = all types).
 		xr_vector<xr_string> TypeNames;
@@ -202,7 +228,10 @@ namespace
 	void GoSelectionForward();
 	void QuickSaveChangedXml();
 	void DrawChangesWindow();
+	void DrawHistoryWindow();
 	void DrawWidgetContextMenu(CUIWindow* Window);
+	xr_string WindowLabel(CUIWindow* Window);
+	const char* TypeName(CUIWindow* Window);
 
 	bool IsAlive(CUIWindow* Window)
 	{
@@ -297,6 +326,15 @@ namespace
 		S.LastTextureName = nullptr;
 		S.ContextMenuWindow = nullptr;
 		S.ContextMenuRequest = false;
+		S.EditAction.clear();
+		S.SavedHistoryLoaded = false;
+
+		// The journal survives ui_reload as text; live widget pointers are detached so stale
+		// addresses can never be reused for Select / Restore before.
+		for (SHistoryEntry& Entry : S.ChangeHistory)
+		{
+			Entry.Window = nullptr;
+		}
 	}
 
 	void ReloadUI()
@@ -324,7 +362,215 @@ namespace
 		SetStatus(Buf);
 	}
 
-	void PushUndo(CUIWindow* Window, const SWidgetState& Before)
+	void MakeTimestamp(char* Out, size_t OutSize)
+	{
+		const std::time_t Now = std::time(nullptr);
+		std::tm Local{};
+		localtime_s(&Local, &Now);
+		std::strftime(Out, OutSize, "%Y-%m-%d %H:%M:%S", &Local);
+	}
+
+	xr_string DescribeStateChange(const SWidgetState& Before, const SWidgetState& After)
+	{
+		xr_string Text;
+		char Buf[96];
+
+		auto Append = [&Text, &Buf](float OldValue, float NewValue, const char* Name)
+		{
+			if (fabsf(OldValue - NewValue) <= 0.01f)
+				return;
+			xr_sprintf(Buf, sizeof(Buf), "%s %.2f -> %.2f", Name, OldValue, NewValue);
+			if (!Text.empty())
+				Text += "; ";
+			Text += Buf;
+		};
+
+		Append(Before.Pos.x, After.Pos.x, "x");
+		Append(Before.Pos.y, After.Pos.y, "y");
+		Append(Before.Size.x, After.Size.x, "width");
+		Append(Before.Size.y, After.Size.y, "height");
+
+		if (Before.Visible != After.Visible)
+		{
+			if (!Text.empty())
+				Text += "; ";
+			Text += After.Visible ? "visible off -> on" : "visible on -> off";
+		}
+
+		if (Before.Enabled != After.Enabled)
+		{
+			if (!Text.empty())
+				Text += "; ";
+			Text += After.Enabled ? "enabled off -> on" : "enabled on -> off";
+		}
+
+		return Text.empty() ? xr_string("(no state difference)") : Text;
+	}
+
+	xr_string InferEditAction(const SWidgetState& Before, const SWidgetState& After)
+	{
+		const bool bMoved = fabsf(Before.Pos.x - After.Pos.x) > 0.01f || fabsf(Before.Pos.y - After.Pos.y) > 0.01f;
+		const bool bResized = fabsf(Before.Size.x - After.Size.x) > 0.01f || fabsf(Before.Size.y - After.Size.y) > 0.01f;
+		const bool bVisible = Before.Visible != After.Visible;
+		const bool bEnabled = Before.Enabled != After.Enabled;
+
+		if (bMoved && !bResized && !bVisible && !bEnabled)
+			return xr_string("Move");
+		if (bResized && !bMoved && !bVisible && !bEnabled)
+			return xr_string("Resize");
+		if (bVisible && !bMoved && !bResized && !bEnabled)
+			return xr_string("Toggle visibility");
+		if (bEnabled && !bMoved && !bResized && !bVisible)
+			return xr_string("Toggle enabled");
+		return xr_string("Edit widget");
+	}
+
+	xr_string HistoryLogPath()
+	{
+		string_path Path{};
+		FS.update_path(Path, "$app_data_root$", "ui_debugger_history.txt");
+		return xr_string(Path);
+	}
+
+	void AppendHistoryLineToFile(const xr_string& Line)
+	{
+		const xr_string Path = HistoryLogPath();
+		std::ifstream Probe(Path.c_str(), std::ios::binary);
+		bool bEmpty = true;
+
+		if (Probe.good())
+		{
+			Probe.seekg(0, std::ios::end);
+			bEmpty = static_cast<std::streamoff>(Probe.tellg()) <= 0;
+		}
+
+		Probe.close();
+		std::ofstream Out(Path.c_str(), std::ios::binary | std::ios::app);
+		if (!Out)
+			return;
+
+		if (bEmpty)
+		{
+			Out << "UI Debugger change history\r\n";
+			Out << "Format: #seq | date time | action | widget (type) | changes | node | xml\r\n";
+			Out << "--------------------------------------------------------------------------------\r\n";
+		}
+
+		Out << Line.c_str() << "\r\n";
+	}
+
+	void LoadSavedHistoryFile()
+	{
+		SDebuggerState& S = State();
+		S.SavedHistoryLines.clear();
+		S.SavedHistoryLoaded = true;
+
+		const xr_string Path = HistoryLogPath();
+		std::ifstream In(Path.c_str(), std::ios::binary);
+		if (!In)
+			return;
+
+		std::string Raw;
+		while (std::getline(In, Raw))
+		{
+			while (!Raw.empty() && (Raw.back() == '\r' || Raw.back() == '\n'))
+				Raw.pop_back();
+			if (Raw.empty())
+				continue;
+			S.SavedHistoryLines.push_back(xr_string(Raw.c_str()));
+		}
+
+		constexpr size_t MaxSavedLines = 4000;
+		if (S.SavedHistoryLines.size() > MaxSavedLines)
+			S.SavedHistoryLines.erase(S.SavedHistoryLines.begin(), S.SavedHistoryLines.begin() + (S.SavedHistoryLines.size() - MaxSavedLines));
+	}
+
+	// Journals one committed UI change. Window may be null for global notes (Quick save XML).
+	void RecordHistory(CUIWindow* Window, const SWidgetState& Before, const SWidgetState& After, const char* Action, const char* Detail = nullptr)
+	{
+		SDebuggerState& S = State();
+		SHistoryEntry Entry;
+		Entry.Seq = S.NextHistorySeq++;
+
+		char Stamp[32] = {};
+		MakeTimestamp(Stamp, sizeof(Stamp));
+		Entry.Timestamp = Stamp;
+		Entry.Action = Action != nullptr ? xr_string(Action) : InferEditAction(Before, After);
+		Entry.Before = Before;
+		Entry.After = After;
+
+		if (Window != nullptr && IsAlive(Window))
+		{
+			Entry.Window = Window;
+			Entry.HasState = true;
+			Entry.WidgetLabel = WindowLabel(Window);
+			Entry.WidgetType = TypeName(Window);
+			Entry.NodePath = Window->WindowNodeName().c_str();
+			const auto SourceIt = S.Sources.find(Window);
+			if (SourceIt != S.Sources.end())
+			{
+				if (!SourceIt->second.XmlNodePath.empty())
+					Entry.NodePath = SourceIt->second.XmlNodePath;
+				Entry.XmlFile = SourceIt->second.XmlFile.c_str();
+			}
+			Entry.Summary = Detail != nullptr ? xr_string(Detail) : DescribeStateChange(Before, After);
+		}
+		else
+		{
+			Entry.WidgetLabel = "(global)";
+			Entry.WidgetType = "UI Debugger";
+			Entry.Summary = Detail != nullptr ? xr_string(Detail) : xr_string("(no widget state)");
+		}
+
+		if (Entry.Summary.empty())
+			Entry.Summary = "(no state difference)";
+
+		xr_string OneLine = Entry.Summary;
+		for (char& Ch : OneLine)
+		{
+			if (Ch == '\r' || Ch == '\n')
+				Ch = ' ';
+		}
+
+		char Prefix[32];
+		xr_sprintf(Prefix, sizeof(Prefix), "#%u | ", Entry.Seq);
+		xr_string Line = Prefix;
+		Line += Entry.Timestamp;
+		Line += " | ";
+		Line += Entry.Action;
+		Line += " | ";
+		Line += Entry.WidgetLabel;
+		Line += " (";
+		Line += Entry.WidgetType;
+		Line += ") | ";
+		Line += OneLine;
+		if (!Entry.NodePath.empty())
+		{
+			Line += " | node=";
+			Line += Entry.NodePath;
+		}
+		if (!Entry.XmlFile.empty())
+		{
+			Line += " | xml=";
+			Line += Entry.XmlFile;
+		}
+		AppendHistoryLineToFile(Line);
+
+		S.ChangeHistory.push_back(Entry);
+		constexpr size_t MaxSessionHistory = 4000;
+		if (S.ChangeHistory.size() > MaxSessionHistory)
+			S.ChangeHistory.erase(S.ChangeHistory.begin());
+
+		S.SavedHistoryLoaded = false;
+	}
+
+	void RecordHistoryNote(const char* Action, const char* Detail)
+	{
+		SWidgetState Empty;
+		RecordHistory(nullptr, Empty, Empty, Action, Detail);
+	}
+
+	void PushUndo(CUIWindow* Window, const SWidgetState& Before, const char* Action = nullptr)
 	{
 		if (Window == nullptr)
 		{
@@ -338,7 +584,12 @@ namespace
 		}
 
 		SDebuggerState& S = State();
-		S.Undo.push_back({ Window, Before, After });
+		SUndoStep Step;
+		Step.Window = Window;
+		Step.Before = Before;
+		Step.After = After;
+		Step.Action = Action != nullptr ? xr_string(Action) : InferEditAction(Before, After);
+		S.Undo.push_back(Step);
 
 		if (S.Undo.size() > UndoLimit)
 		{
@@ -346,6 +597,7 @@ namespace
 		}
 
 		S.Redo.clear();
+		RecordHistory(Window, Before, After, Step.Action.c_str());
 	}
 
 	void FinishEdit()
@@ -354,8 +606,10 @@ namespace
 
 		if (S.EditWindow != nullptr)
 		{
-			PushUndo(S.EditWindow, S.EditBefore);
+			const xr_string Action = S.EditAction.empty() ? xr_string("Inspector edit") : S.EditAction;
+			PushUndo(S.EditWindow, S.EditBefore, Action.c_str());
 			S.EditWindow = nullptr;
+			S.EditAction.clear();
 		}
 	}
 
@@ -373,7 +627,11 @@ namespace
 				continue;
 			}
 
+			const SWidgetState BeforeUndo = CaptureState(Step.Window);
 			ApplyState(Step.Window, Step.Before);
+			xr_string Action = "Undo: ";
+			Action += Step.Action.empty() ? xr_string("Edit widget") : Step.Action;
+			RecordHistory(Step.Window, BeforeUndo, Step.Before, Action.c_str());
 			S.Redo.push_back(Step);
 			break;
 		}
@@ -393,7 +651,11 @@ namespace
 				continue;
 			}
 
+			const SWidgetState BeforeRedo = CaptureState(Step.Window);
 			ApplyState(Step.Window, Step.After);
+			xr_string Action = "Redo: ";
+			Action += Step.Action.empty() ? xr_string("Edit widget") : Step.Action;
+			RecordHistory(Step.Window, BeforeRedo, Step.After, Action.c_str());
 			S.Undo.push_back(Step);
 			break;
 		}
@@ -1011,7 +1273,8 @@ namespace
 			}
 			else
 			{
-				PushUndo(S.DragWindow, S.DragBefore);
+				const char* Action = S.DragHandle == HandleNone ? "Move (canvas drag)" : "Resize (canvas handles)";
+				PushUndo(S.DragWindow, S.DragBefore, Action);
 				S.DragWindow = nullptr;
 				S.DragHandle = HandleNone;
 			}
@@ -1072,7 +1335,7 @@ namespace
 			{
 				const SWidgetState Before = CaptureState(S.Selected);
 				S.Selected->SetVisible(!S.Selected->IsShown());
-				PushUndo(S.Selected, Before);
+				PushUndo(S.Selected, Before, "Toggle visibility (H)");
 			}
 
 			if (S.DragWindow == nullptr && S.Selected != nullptr && IsAlive(S.Selected))
@@ -1090,7 +1353,7 @@ namespace
 					const SWidgetState Before = CaptureState(S.Selected);
 					S.Selected->SetWndPos(S.RectClipboardPos);
 					S.Selected->SetWndSize(S.RectClipboardSize);
-					PushUndo(S.Selected, Before);
+					PushUndo(S.Selected, Before, "Paste rect (Ctrl+V)");
 				}
 
 				float Step = S.NudgeStep;
@@ -1133,7 +1396,7 @@ namespace
 					Pos.x += Nx;
 					Pos.y += Ny;
 					S.Selected->SetWndPos(Pos);
-					PushUndo(S.Selected, Before);
+					PushUndo(S.Selected, Before, "Nudge (arrow keys)");
 				}
 			}
 		}
@@ -2336,6 +2599,7 @@ namespace
 		{
 			S.EditWindow = Window;
 			S.EditBefore = BeforeEdit;
+			S.EditAction = "Edit position (inspector)";
 		}
 		if (ImGui::IsItemDeactivatedAfterEdit() && S.EditWindow == Window)
 		{
@@ -2359,6 +2623,7 @@ namespace
 		{
 			S.EditWindow = Window;
 			S.EditBefore = BeforeEdit;
+			S.EditAction = "Edit size (inspector)";
 		}
 		if (ImGui::IsItemDeactivatedAfterEdit() && S.EditWindow == Window)
 		{
@@ -2406,7 +2671,7 @@ namespace
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetVisible(Visible);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Toggle visible (inspector)");
 		}
 
 		ImGui::SameLine();
@@ -2416,7 +2681,7 @@ namespace
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->Enable(Enabled);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Toggle enabled (inspector)");
 		}
 
 		ImGui::SameLine();
@@ -2642,7 +2907,7 @@ namespace
 					{
 						const SWidgetState Before = CaptureState(Window);
 						Static->SetWndSize(Fvector2().set(TexRect.width(), TexRect.height()));
-						PushUndo(Window, Before);
+						PushUndo(Window, Before, "Fit size to texture");
 					}
 				}
 			}
@@ -2915,7 +3180,7 @@ namespace
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetWndPos(S.RectClipboardPos);
 			Window->SetWndSize(S.RectClipboardSize);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Paste rect");
 		}
 		ImGui::EndDisabled();
 
@@ -2935,7 +3200,7 @@ namespace
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetWndPos(S.PosClipboard);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Paste position");
 		}
 		ImGui::EndDisabled();
 
@@ -2955,7 +3220,7 @@ namespace
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetWndSize(S.SizeClipboard);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Paste size");
 		}
 		ImGui::EndDisabled();
 
@@ -2968,7 +3233,7 @@ namespace
 			{
 				const SWidgetState Before = CaptureState(Window);
 				ApplyState(Window, It->second);
-				PushUndo(Window, Before);
+				PushUndo(Window, Before, "Reset to first-seen");
 			}
 		}
 
@@ -2982,7 +3247,7 @@ namespace
 			{
 				const SWidgetState Before = CaptureState(Window);
 				Window->SetWndPos(It->second.Pos);
-				PushUndo(Window, Before);
+				PushUndo(Window, Before, "Reset position");
 			}
 		}
 
@@ -2996,7 +3261,7 @@ namespace
 			{
 				const SWidgetState Before = CaptureState(Window);
 				Window->SetWndSize(It->second.Size);
-				PushUndo(Window, Before);
+				PushUndo(Window, Before, "Reset size");
 			}
 		}
 
@@ -3039,7 +3304,7 @@ namespace
 			Fvector2 NewPos = Window->GetWndPos();
 			NewPos.x = 0.0f;
 			Window->SetWndPos(NewPos);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Align left in parent");
 		}
 
 		ImGui::SameLine();
@@ -3050,7 +3315,7 @@ namespace
 			Fvector2 NewPos = Window->GetWndPos();
 			NewPos.x = (ParentSize.x - Window->GetWndSize().x) * 0.5f;
 			Window->SetWndPos(NewPos);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Align center horizontally");
 		}
 
 		ImGui::SameLine();
@@ -3061,7 +3326,7 @@ namespace
 			Fvector2 NewPos = Window->GetWndPos();
 			NewPos.x = ParentSize.x - Window->GetWndSize().x;
 			Window->SetWndPos(NewPos);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Align right in parent");
 		}
 
 		if (ImGui::SmallButton("V top"))
@@ -3070,7 +3335,7 @@ namespace
 			Fvector2 NewPos = Window->GetWndPos();
 			NewPos.y = 0.0f;
 			Window->SetWndPos(NewPos);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Align top in parent");
 		}
 
 		ImGui::SameLine();
@@ -3081,7 +3346,7 @@ namespace
 			Fvector2 NewPos = Window->GetWndPos();
 			NewPos.y = (ParentSize.y - Window->GetWndSize().y) * 0.5f;
 			Window->SetWndPos(NewPos);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Align middle in parent");
 		}
 
 		ImGui::SameLine();
@@ -3092,7 +3357,7 @@ namespace
 			Fvector2 NewPos = Window->GetWndPos();
 			NewPos.y = ParentSize.y - Window->GetWndSize().y;
 			Window->SetWndPos(NewPos);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Align bottom in parent");
 		}
 
 		ImGui::EndDisabled();
@@ -3102,7 +3367,7 @@ namespace
 			const SWidgetState Before = CaptureState(Window);
 			const Fvector2 Sz = Window->GetWndSize();
 			Window->SetWndPos(Fvector2().set((ParentSize.x - Sz.x) * 0.5f, (ParentSize.y - Sz.y) * 0.5f));
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Center in parent");
 		}
 
 		ImGui::SameLine();
@@ -3112,7 +3377,7 @@ namespace
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetWndPos(Fvector2().set(0.0f, 0.0f));
 			Window->SetWndSize(ParentSize);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Fill parent");
 		}
 
 		ImGui::SameLine();
@@ -3121,7 +3386,7 @@ namespace
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetWndSize(ParentSize);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Fit parent size");
 		}
 
 		if (ImGui::SmallButton("Scale x2"))
@@ -3137,7 +3402,7 @@ namespace
 			P.y = Cy - Sz.y * 0.5f;
 			Window->SetWndPos(P);
 			Window->SetWndSize(Sz);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Scale x2");
 		}
 
 		ImGui::SameLine();
@@ -3155,7 +3420,7 @@ namespace
 			P.y = Cy - Sz.y * 0.5f;
 			Window->SetWndPos(P);
 			Window->SetWndSize(Sz);
-			PushUndo(Window, Before);
+			PushUndo(Window, Before, "Scale /2");
 		}
 
 		if (ImGui::SmallButton("Prev same type"))
@@ -3384,7 +3649,8 @@ namespace
 			}
 
 			ApplyState(Window, Pair.second);
-			S.Undo.push_back({ Window, Current, Pair.second });
+			S.Undo.push_back({ Window, Current, Pair.second, xr_string("Reset all edited widgets") });
+			RecordHistory(Window, Current, Pair.second, "Reset all edited widgets");
 			++Restored;
 		}
 
@@ -3419,34 +3685,41 @@ namespace
 		const SWidgetState Init = It->second;
 		Fvector2 Pos = Window->GetWndPos();
 		Fvector2 Size = Window->GetWndSize();
+		const char* Action = "Revert property to first-seen";
 
 		switch (Field)
 		{
 		case EChangedField::PosX:
 			Pos.x = Init.Pos.x;
 			Window->SetWndPos(Pos);
+			Action = "Revert x to first-seen";
 			break;
 		case EChangedField::PosY:
 			Pos.y = Init.Pos.y;
 			Window->SetWndPos(Pos);
+			Action = "Revert y to first-seen";
 			break;
 		case EChangedField::Width:
 			Size.x = Init.Size.x;
 			Window->SetWndSize(Size);
+			Action = "Revert width to first-seen";
 			break;
 		case EChangedField::Height:
 			Size.y = Init.Size.y;
 			Window->SetWndSize(Size);
+			Action = "Revert height to first-seen";
 			break;
 		case EChangedField::Visible:
 			Window->SetVisible(Init.Visible);
+			Action = "Revert visible to first-seen";
 			break;
 		case EChangedField::Enabled:
 			Window->Enable(Init.Enabled);
+			Action = "Revert enabled to first-seen";
 			break;
 		}
 
-		PushUndo(Window, Before);
+		PushUndo(Window, Before, Action);
 		SetStatus("Reverted one property to its first-seen value");
 	}
 
@@ -3796,6 +4069,7 @@ namespace
 				Out << "manifest.txt lists: FILE, source (original on-disk path), copy, every widget and old -> new values.\r\n\r\n";
 				Out << "To apply: copy files\\<...> over the path listed as 'source' (make a backup first), then reload UI (ui_reload) or restart the game.\r\n";
 				Out << "Only x/y/width/height are saved; visible/enabled are runtime-only and are not written.\r\n";
+				Out << "Full change journal (all sessions): appdata\\ui_debugger_history.txt (also shown by History... in UI Debugger).\r\n";
 			}
 		}
 
@@ -3808,6 +4082,7 @@ namespace
 			xr_string AutoComment = CommentHead;
 			AutoComment += "Применение: скопировать files\\... поверх source из manifest.txt и выполнить ui_reload (см. README.txt). Исходные XML игры не изменялись.\r\n\r\n";
 			AutoComment += CommentBody;
+			AutoComment += "\r\nПолная история правок UI за все сессии: appdata\\ui_debugger_history.txt\r\n";
 
 			if (!SkippedLog.empty())
 				AutoComment += "\r\nПропущено:\r\n" + SkippedLog;
@@ -3817,12 +4092,287 @@ namespace
 				Out << AutoComment.c_str();
 		}
 
+		{
+			char Note[384];
+			xr_sprintf(Note, sizeof(Note), "saved %d widget(s) in %d file(s), skipped %d -> appdata\\ui_debugger_quicksave", SavedWidgets, SavedFiles, Skipped);
+			RecordHistoryNote("Quick save XML", Note);
+		}
+
 		char Buf[240];
 		if (Skipped > 0)
 			xr_sprintf(Buf, sizeof(Buf), "Quick save: %d widget(s) in %d file(s) -> appdata\\ui_debugger_quicksave; skipped %d (see manifest)", SavedWidgets, SavedFiles, Skipped);
 		else
 			xr_sprintf(Buf, sizeof(Buf), "Quick save: %d widget(s) in %d file(s) -> appdata\\ui_debugger_quicksave", SavedWidgets, SavedFiles);
 		SetStatus(Buf);
+	}
+
+	void DrawHistoryWindow()
+	{
+		SDebuggerState& S = State();
+
+		if (!S.ShowHistory)
+			return;
+
+		ImGui::SetNextWindowSize(ImVec2(1040.0f, 580.0f), ImGuiCond_FirstUseEver);
+
+		if (ImGui::Begin("UI Debugger - History", &S.ShowHistory))
+		{
+			const xr_string LogPath = HistoryLogPath();
+			ImGui::TextWrapped("Journal of committed UI edits: position/size, visibility and enabled toggles, Undo/Redo and Quick save events. Every entry is also appended to ui_debugger_history.txt in appdata (all sessions).");
+
+			if (ImGui::Button("Copy session journal"))
+			{
+				xr_string Copy = "UI Debugger change history (current session)\r\n";
+				for (const SHistoryEntry& Entry : S.ChangeHistory)
+				{
+					char Buf[32];
+					xr_sprintf(Buf, sizeof(Buf), "#%u | ", Entry.Seq);
+					Copy += Buf;
+					Copy += Entry.Timestamp;
+					Copy += " | ";
+					Copy += Entry.Action;
+					Copy += " | ";
+					Copy += Entry.WidgetLabel;
+					Copy += " (";
+					Copy += Entry.WidgetType;
+					Copy += ") | ";
+					Copy += Entry.Summary;
+					if (!Entry.NodePath.empty())
+					{
+						Copy += " | node=";
+						Copy += Entry.NodePath;
+					}
+					if (!Entry.XmlFile.empty())
+					{
+						Copy += " | xml=";
+						Copy += Entry.XmlFile;
+					}
+					Copy += "\r\n";
+				}
+				CopyToClipboard(Copy.c_str(), "session history");
+			}
+
+			ImGui::SameLine();
+
+			if (ImGui::Button("Reload saved log"))
+			{
+				S.SavedHistoryLoaded = false;
+				S.SavedHistoryLines.clear();
+				SetStatus("Saved history log reloaded");
+			}
+
+			ImGui::SameLine();
+
+			if (ImGui::Button("Clear history..."))
+			{
+				ImGui::OpenPopup("Clear UI change history?");
+			}
+
+			ImGui::SameLine();
+			ImGui::TextDisabled("journal: %s | entries: %d", LogPath.c_str(), int(S.ChangeHistory.size()));
+
+			if (ImGui::BeginPopupModal("Clear UI change history?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+			{
+				ImGui::TextWrapped("Clear the in-game journal and erase appdata\\ui_debugger_history.txt?");
+				ImGui::TextDisabled("Undo/Redo stack and current widget states are not touched.");
+
+				if (ImGui::Button("Clear", ImVec2(120.0f, 0.0f)))
+				{
+					std::ofstream Out(LogPath.c_str(), std::ios::binary | std::ios::trunc);
+					Out.close();
+					S.ChangeHistory.clear();
+					S.NextHistorySeq = 1;
+					S.SelectedHistorySeq = 0;
+					S.SavedHistoryLoaded = false;
+					S.SavedHistoryLines.clear();
+					SetStatus("UI change history cleared");
+					ImGui::CloseCurrentPopup();
+				}
+
+				ImGui::SameLine();
+
+				if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)))
+				{
+					ImGui::CloseCurrentPopup();
+				}
+
+				ImGui::EndPopup();
+			}
+
+			if (ImGui::BeginTabBar("##ui_debug_history_tabs"))
+			{
+				if (ImGui::BeginTabItem("This session"))
+				{
+					if (S.ChangeHistory.empty())
+					{
+						ImGui::TextDisabled("No changes recorded yet. Move or resize a widget, toggle visibility, Undo/Redo or Quick save XML - every committed action lands here.");
+					}
+					else
+					{
+						ImGui::TextDisabled("%d entr%s, newest first. Click a row for details; double-click selects the widget in the tree.", int(S.ChangeHistory.size()), S.ChangeHistory.size() == 1 ? "y" : "ies");
+
+						float TableHeight = ImGui::GetContentRegionAvail().y - 170.0f;
+						if (TableHeight < 140.0f)
+							TableHeight = 140.0f;
+
+						if (ImGui::BeginTable("##ui_debug_history_table", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp, ImVec2(0.0f, TableHeight)))
+						{
+							ImGui::TableSetupScrollFreeze(0, 1);
+							ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 42.0f);
+							ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+							ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 190.0f);
+							ImGui::TableSetupColumn("Widget", ImGuiTableColumnFlags_WidthStretch, 0.9f);
+							ImGui::TableSetupColumn("Changes", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+							ImGui::TableHeadersRow();
+
+							for (int Index = int(S.ChangeHistory.size()) - 1; Index >= 0; --Index)
+							{
+								SHistoryEntry& Entry = S.ChangeHistory[Index];
+								const bool bLive = Entry.Window != nullptr && IsAlive(Entry.Window);
+								ImGui::PushID(int(Entry.Seq));
+								ImGui::TableNextRow();
+
+								ImGui::TableSetColumnIndex(0);
+								char SeqText[24];
+								xr_sprintf(SeqText, sizeof(SeqText), "#%u", Entry.Seq);
+								if (ImGui::Selectable(SeqText, S.SelectedHistorySeq == int(Entry.Seq), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap))
+								{
+									S.SelectedHistorySeq = int(Entry.Seq);
+								}
+
+								if (ImGui::IsItemHovered())
+								{
+									if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && bLive)
+									{
+										S.Selected = Entry.Window;
+										S.RevealSelected = true;
+									}
+
+									ImGui::BeginTooltip();
+									ImGui::TextUnformatted(Entry.Timestamp.c_str());
+									ImGui::Text("%s: %s (%s)", Entry.Action.c_str(), Entry.WidgetLabel.c_str(), Entry.WidgetType.c_str());
+									ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
+									ImGui::TextUnformatted(Entry.Summary.c_str());
+									ImGui::PopTextWrapPos();
+									if (Entry.HasState)
+										ImGui::TextDisabled(bLive ? "live widget - double-click to select" : "widget is no longer live - text only");
+									ImGui::EndTooltip();
+								}
+
+								const char* TimePart = Entry.Timestamp.size() > 11 ? Entry.Timestamp.c_str() + 11 : Entry.Timestamp.c_str();
+								ImGui::TableSetColumnIndex(1);
+								ImGui::TextUnformatted(TimePart);
+								ImGui::TableSetColumnIndex(2);
+								ImGui::TextUnformatted(Entry.Action.c_str());
+								ImGui::TableSetColumnIndex(3);
+								ImGui::TextUnformatted(Entry.WidgetLabel.c_str());
+								ImGui::TableSetColumnIndex(4);
+								ImGui::TextUnformatted(Entry.Summary.c_str());
+								ImGui::PopID();
+							}
+
+							ImGui::EndTable();
+						}
+
+						const SHistoryEntry* SelectedEntry = nullptr;
+						for (const SHistoryEntry& Entry : S.ChangeHistory)
+						{
+							if (int(Entry.Seq) == S.SelectedHistorySeq)
+							{
+								SelectedEntry = &Entry;
+								break;
+							}
+						}
+
+						if (SelectedEntry != nullptr)
+						{
+							ImGui::SeparatorText("Selected entry");
+							ImGui::Text("#%u  %s  %s", SelectedEntry->Seq, SelectedEntry->Timestamp.c_str(), SelectedEntry->Action.c_str());
+							ImGui::TextDisabled("Widget: %s (%s)  |  Node: %s  |  XML: %s",
+								SelectedEntry->WidgetLabel.c_str(), SelectedEntry->WidgetType.c_str(),
+								SelectedEntry->NodePath.empty() ? "-" : SelectedEntry->NodePath.c_str(),
+								SelectedEntry->XmlFile.empty() ? "-" : SelectedEntry->XmlFile.c_str());
+							ImGui::PushTextWrapPos(0.0f);
+							ImGui::TextUnformatted(SelectedEntry->Summary.c_str());
+							ImGui::PopTextWrapPos();
+
+							if (SelectedEntry->HasState)
+							{
+								const bool bLive = SelectedEntry->Window != nullptr && IsAlive(SelectedEntry->Window);
+								const u32 EntrySeq = SelectedEntry->Seq;
+								const SWidgetState Target = SelectedEntry->Before;
+								CUIWindow* EntryWindow = SelectedEntry->Window;
+
+								ImGui::BeginDisabled(!bLive);
+
+								if (ImGui::Button("Select widget"))
+								{
+									S.Selected = EntryWindow;
+									S.RevealSelected = true;
+								}
+
+								ImGui::SameLine();
+
+								if (ImGui::Button("Restore state before this change"))
+								{
+									if (EntryWindow != nullptr && IsAlive(EntryWindow))
+									{
+										const SWidgetState Current = CaptureState(EntryWindow);
+										if (!SameState(Current, Target))
+										{
+											ApplyState(EntryWindow, Target);
+											char Action[96];
+											xr_sprintf(Action, sizeof(Action), "Restore before history #%u", EntrySeq);
+											PushUndo(EntryWindow, Current, Action);
+											SetStatus("Widget restored to the state before the selected history entry");
+										}
+									}
+								}
+
+								ImGui::SetItemTooltip("Restore this widget's position, size, visibility and enabled flag to the state before that entry. Later changes to the same widget are overwritten; Ctrl+Z still works.");
+								ImGui::EndDisabled();
+
+								if (!bLive)
+									ImGui::TextDisabled("Widget is no longer live (UI reloaded or widget destroyed): entry is kept as text only.");
+							}
+							else
+							{
+								ImGui::TextDisabled("Global event: no widget state to restore.");
+							}
+						}
+						else
+						{
+							ImGui::TextDisabled("Select a row above to see details and restore options.");
+						}
+					}
+
+					ImGui::EndTabItem();
+				}
+
+				if (ImGui::BeginTabItem("Saved log file"))
+				{
+					if (!S.SavedHistoryLoaded)
+						LoadSavedHistoryFile();
+
+					ImGui::TextDisabled("%s | %d line(s)", LogPath.c_str(), int(S.SavedHistoryLines.size()));
+
+					ImGui::BeginChild("##ui_debug_history_file", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+					if (S.SavedHistoryLines.empty())
+						ImGui::TextDisabled("Log file is empty. Changes will appear here after the first edit.");
+					else
+					{
+						for (const xr_string& Line : S.SavedHistoryLines)
+							ImGui::TextUnformatted(Line.c_str());
+					}
+					ImGui::EndChild();
+					ImGui::EndTabItem();
+				}
+
+				ImGui::EndTabBar();
+			}
+		}
+
+		ImGui::End();
 	}
 
 	void DrawChangesWindow()
@@ -3995,14 +4545,19 @@ namespace
 			{
 				const SWidgetState Before = CaptureState(Window);
 				ApplyState(Window, It->second);
-				PushUndo(Window, Before);
+				PushUndo(Window, Before, "Revert all changes of this widget");
 			}
 		}
 
 		ImGui::Separator();
 
 		if (ImGui::MenuItem(Window->IsShown() ? "Hide widget" : "Show widget"))
-			Window->SetVisible(!Window->IsShown());
+		{
+			const SWidgetState Before = CaptureState(Window);
+			const bool bShow = !Window->IsShown();
+			Window->SetVisible(bShow);
+			PushUndo(Window, Before, bShow ? "Show widget (context menu)" : "Hide widget (context menu)");
+		}
 
 		if (ImGui::MenuItem("Solo: show only this subtree"))
 			EnterSolo(Window);
@@ -4248,6 +4803,7 @@ void UIDebugger::OnWindowDestroyed(CUIWindow* Window)
 	if (S.EditWindow == Window)
 	{
 		S.EditWindow = nullptr;
+		S.EditAction.clear();
 	}
 
 	if (S.PinnedColorWindow == Window)
@@ -4257,6 +4813,12 @@ void UIDebugger::OnWindowDestroyed(CUIWindow* Window)
 
 	S.Initial.erase(Window);
 	S.Sources.erase(Window);
+
+	for (SHistoryEntry& Entry : S.ChangeHistory)
+	{
+		if (Entry.Window == Window)
+			Entry.Window = nullptr;
+	}
 }
 
 void UIDebugger::SetWindowSource(CUIWindow* Window, const char* XmlFile, const char* XmlPath, const char* XmlNodePath,
@@ -4291,6 +4853,7 @@ void UIDebugger::Render()
 		S.DragWindow = nullptr;
 		S.DragHandle = HandleNone;
 		S.EditWindow = nullptr;
+		S.EditAction.clear();
 		return;
 	}
 
@@ -4394,6 +4957,7 @@ void UIDebugger::Render()
 	if (S.EditWindow != nullptr && !CUIWindow::IsAliveWindow(S.EditWindow))
 	{
 		S.EditWindow = nullptr;
+		S.EditAction.clear();
 	}
 
 	if (S.ReselectNode.size() != 0)
@@ -4477,6 +5041,7 @@ void UIDebugger::Render()
 	{
 		ImGui::End();
 		DrawChangesWindow();
+		DrawHistoryWindow();
 		DrawOverlay(MousePos);
 		return;
 	}
@@ -4511,6 +5076,11 @@ void UIDebugger::Render()
 			if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !S.Redo.empty()))
 			{
 				DoRedo();
+			}
+
+			if (ImGui::MenuItem("Change history..."))
+			{
+				S.ShowHistory = true;
 			}
 
 			ImGui::Separator();
@@ -4646,6 +5216,15 @@ void UIDebugger::Render()
 
 	ImGui::SameLine();
 
+	if (ImGui::Button("History..."))
+	{
+		S.ShowHistory = true;
+	}
+
+	ImGui::SetItemTooltip("Journal of committed UI edits (this session + appdata\\ui_debugger_history.txt).");
+
+	ImGui::SameLine();
+
 	if (ImGui::Button("Quick save XML"))
 	{
 		QuickSaveChangedXml();
@@ -4770,6 +5349,7 @@ void UIDebugger::Render()
 	ImGui::End();
 
 	DrawChangesWindow();
+	DrawHistoryWindow();
 
 	DrawOverlay(MousePos);
 }
