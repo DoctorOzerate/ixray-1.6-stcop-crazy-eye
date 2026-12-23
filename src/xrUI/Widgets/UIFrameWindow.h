@@ -18,6 +18,15 @@ public:
 
 	virtual bool	InitTexture					(const char* texture, bool fatal = true);
 	virtual bool	InitTextureEx				(const char* texture, const char*  shader, bool fatal = true);
+	const shared_str& GetTextureName			() const			{return dbg_tex_name;}
+	bool			IsTextureVisible			() const			{return m_bTextureVisible;}
+	ui_shader&		GetShader					()					{return m_shader;}
+	int				GetFramePartCount			() const			{return fmMax;}
+	const Frect&	GetFrameRect				(int Part) const
+	{
+		R_ASSERT(Part >= fmBK && Part < fmMax);
+		return m_tex_rect[Part];
+	}
 
 	virtual void	SetStretchTexture			(bool stretch)	{}
 	virtual bool	GetStretchTexture			()				{return false;};	

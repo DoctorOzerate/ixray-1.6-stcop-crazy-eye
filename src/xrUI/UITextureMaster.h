@@ -52,12 +52,16 @@ public:
 	static void		GetTextureShader	(const shared_str&  texture_name, ui_shader& sh);
 	static TEX_INFO	FindItem			(const shared_str&  texture_name);
 	static bool		ItemExist			(const shared_str&	texture_name);
+	static void		GetTextureNames		(xr_vector<shared_str>& OutNames);
+	static void		GetTextureGroups	(xr_vector<shared_str>& OutGroups);
+	static const char* GetTextureGroup	(const shared_str&	texture_name);
 	static ui_shader CreateTextureShader	(const shared_str& texture_name, const shared_str& shader_name);
 
 protected:
 	IC	static bool IsSh				(const shared_str& texture_name);
 
 	static xr_map<shared_str, TEX_INFO>	m_textures;
+	static xr_map<shared_str, shared_str>	m_textureGroups;
 
 	static xr_map<sh_pair, ui_shader>	m_shaders;
 };

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "UIXmlInit.h"
+#include "UIDebugger.h"
 #include "../../xrEngine/IGame_Level.h"
 #include "UIFontDefines.h"
 #include "../../xrEngine/string_table.h"
@@ -60,6 +61,49 @@ CUIXmlInit::~CUIXmlInit()
 
 //////////////////////////////////////////////////////////////////////////
 
+namespace
+{
+	// "root[0]/static[2]/text[0]": absolute path of the live XML node in the loaded document.
+	// The path is later used by UI Debugger's Quick save to find the same element in the raw
+	// file on disk. The raw x/y/width/height attributes are also compared before editing.
+	xr_string BuildAbsoluteXmlNodePath(XML_NODE* Node)
+	{
+		xr_vector<xr_string> Segments;
+
+		while (Node != nullptr && Node->ToElement() != nullptr)
+		{
+			const char* Tag = Node->Value();
+			int Index = 0;
+			XML_NODE* Parent = Node->Parent();
+
+			for (XML_NODE* Sibling = Parent != nullptr ? Parent->FirstChildElement(Tag) : nullptr;
+				Sibling != nullptr && Sibling != Node;
+				Sibling = Sibling->NextSiblingElement(Tag))
+			{
+				++Index;
+			}
+
+			char Segment[192];
+			xr_sprintf(Segment, sizeof(Segment), "%s[%d]", Tag != nullptr ? Tag : "", Index);
+			Segments.emplace_back(Segment);
+			Node = Parent;
+		}
+
+		xr_string Result;
+
+		for (int i = static_cast<int>(Segments.size()) - 1; i >= 0; --i)
+		{
+			if (!Result.empty())
+				Result += '/';
+			Result += Segments[i];
+		}
+
+		return Result;
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+
 Frect CUIXmlInit::GetFRect(CUIXml& xml_doc, const char* path, int index)
 {
 	bool ValidNode = xml_doc.NavigateToNode(path, index);
@@ -77,7 +121,7 @@ Frect CUIXmlInit::GetFRect(CUIXml& xml_doc, const char* path, int index)
 bool CUIXmlInit::InitWindow(CUIXml& xml_doc, const char* path, 	
 							int index, CUIWindow* pWnd, bool fatal)
 {
-	bool ValidNode = xml_doc.NavigateToNode(path, index);
+	XML_NODE* ValidNode = xml_doc.NavigateToNode(path, index);
 	if (!ValidNode)
 	{
 		R_ASSERT4(!fatal, "XML node not found", path, xml_doc.m_xml_file_name);
@@ -111,6 +155,14 @@ bool CUIXmlInit::InitWindow(CUIXml& xml_doc, const char* path,
 	InitAutoStaticGroup			(xml_doc, path, index, pWnd);
 
 	pWnd->SetWindowNodeName		(path);
+#ifdef DEBUG_DRAW
+	UIDebugger::SetWindowSource	(pWnd, xml_doc.m_xml_file_name, path,
+		BuildAbsoluteXmlNodePath(ValidNode).c_str(),
+		xml_doc.ReadAttribFlt(path, index, "x", 0.0f),
+		xml_doc.ReadAttribFlt(path, index, "y", 0.0f),
+		xml_doc.ReadAttribFlt(path, index, "width", 0.0f),
+		xml_doc.ReadAttribFlt(path, index, "height", 0.0f));
+#endif
 	return true;
 }
 

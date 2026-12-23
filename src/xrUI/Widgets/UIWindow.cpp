@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "UIWindow.h"
 #include "../UICursor.h"
+#include "../UIDebugger.h"
 
 #include "../Include/xrRender/DebugRender.h"
 #include "../Include/xrRender/UIRender.h"
@@ -47,6 +48,24 @@ bool CUIWindow::IsAliveWindow(const CUIWindow* Window)
 	xrCriticalSectionGuard Guard(&UIWindowRegistry::GetLock());
 	return UIWindowRegistry::GetLiveWindows().contains(Window);
 }
+
+#ifdef DEBUG_DRAW
+u32 CUIWindow::GetLiveWindowSnapshot(xr_vector<CUIWindow*>& Out)
+{
+	Out.clear();
+
+	xrCriticalSectionGuard Guard(&UIWindowRegistry::GetLock());
+	const xr_hash_set<const CUIWindow*>& Live = UIWindowRegistry::GetLiveWindows();
+
+	Out.reserve(Live.size());
+	for (const CUIWindow* Window : Live)
+	{
+		Out.push_back(const_cast<CUIWindow*>(Window));
+	}
+
+	return (u32)Out.size();
+}
+#endif
 
 xr_vector<Frect> g_wnds_rects;
 UI_API bool g_show_wnd_rect2 = false;
@@ -151,6 +170,10 @@ CUIWindow::~CUIWindow()
 		UIWindowRegistry::GetLiveWindows().erase(this);
 	}
 
+#ifdef DEBUG_DRAW
+	UIDebugger::OnWindowDestroyed(this);
+#endif
+
 	VERIFY( !(GetParent()&&IsAutoDelete()) );
 
 	CUIWindow* parent	= GetParent();
@@ -192,10 +215,7 @@ void CUIWindow::Draw()
 	xrCriticalSectionGuard guard(csUi);
 
 #ifdef DEBUG_DRAW
-	if (IsShown())
-	{
-		UI().LastFrameWidgets.emplace(this);
-	}
+	UIDebugger::OnWindowDrawn(this);
 #endif
 
 	for (CUIWindow* W : m_ChildWndList)

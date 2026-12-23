@@ -16,11 +16,13 @@
 #include "xrUIXmlParser.h"
 
 xr_map<shared_str, TEX_INFO>	CUITextureMaster::m_textures;
+xr_map<shared_str, shared_str>	CUITextureMaster::m_textureGroups;
 xr_map<sh_pair, ui_shader>		CUITextureMaster::m_shaders;
 
 void CUITextureMaster::FreeTexInfo()
 {
 	m_textures.clear	();
+	m_textureGroups.clear();
 	FreeCachedShaders	();
 }
 
@@ -53,6 +55,7 @@ void CUITextureMaster::ParseShTexInfoLegacy(const char* xml_file)
 			shared_str id = xml.ReadAttrib("texture",i,"id");
 
 			m_textures.insert(std::make_pair(id,info));
+			m_textureGroups[id] = xml_file;
 		}
 //		m_shTex.insert(std::make_pair(texture, regs));
 //	}
@@ -86,6 +89,7 @@ void CUITextureMaster::ParseShTexInfo(const char* xml_file)
 			info.rect.y2 = xml.ReadAttribFlt(node, "texture",i,"height") * fileScale + info.rect.y1;
 			shared_str id = xml.ReadAttrib	(node, "texture",i,"id");
 			m_textures.insert(std::make_pair(id,info));
+			m_textureGroups[id] = xml_file;
 		}
 
 		xml.SetLocalRoot		(root_node);
@@ -219,6 +223,51 @@ bool CUITextureMaster::ItemExist(const shared_str& texture_name)
 	};
 	string_path tmp;
 	return FS.exist(tmp, _game_textures_, texture_name.c_str());
+}
+
+void CUITextureMaster::GetTextureNames(xr_vector<shared_str>& OutNames)
+{
+	OutNames.clear();
+	OutNames.reserve(m_textures.size());
+
+	for (const auto& It : m_textures)
+	{
+		OutNames.push_back(It.first);
+	}
+
+	std::sort(OutNames.begin(), OutNames.end(), [](const shared_str& A, const shared_str& B)
+	{
+		return xr_strcmp(A.c_str(), B.c_str()) < 0;
+	});
+}
+
+void CUITextureMaster::GetTextureGroups(xr_vector<shared_str>& OutGroups)
+{
+	OutGroups.clear();
+	OutGroups.reserve(m_textureGroups.size());
+
+	for (const auto& It : m_textureGroups)
+	{
+		OutGroups.push_back(It.second);
+	}
+
+	std::sort(OutGroups.begin(), OutGroups.end(), [](const shared_str& A, const shared_str& B)
+	{
+		return xr_strcmp(A.c_str(), B.c_str()) < 0;
+	});
+
+	OutGroups.erase(
+		std::unique(OutGroups.begin(), OutGroups.end(), [](const shared_str& A, const shared_str& B)
+		{
+			return xr_strcmp(A.c_str(), B.c_str()) == 0;
+		}),
+		OutGroups.end());
+}
+
+const char* CUITextureMaster::GetTextureGroup(const shared_str& texture_name)
+{
+	const auto It = m_textureGroups.find(texture_name);
+	return It != m_textureGroups.end() ? It->second.c_str() : nullptr;
 }
 
 void CUITextureMaster::GetTextureShader(const shared_str&  texture_name, ui_shader& sh){

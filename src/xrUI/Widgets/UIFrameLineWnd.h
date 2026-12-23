@@ -26,11 +26,20 @@ public:
 			float GetTextureHeight	() const						{return m_tex_rect[0].height();}
 			float GetTextureWidth	() const						{return m_tex_rect[0].width();}
 			void SetTextureColor	(u32 cl)						{m_texture_color=cl;}
+			u32 GetTextureColor		() const						{return m_texture_color;}
 			bool IsHorizontal		()								{return bHorizontal;}
 			void SetHorizontal		(bool horiz)					{bHorizontal = horiz;}
 
 			void SetTextureVisible(bool value) { m_bTextureVisible = value; }
+			bool IsTextureVisible	() const						{return m_bTextureVisible;}
 			void SetShader(ui_shader sh) { m_shader = sh; }
+			ui_shader& GetShader		()							{return m_shader;}
+			const shared_str& GetTextureName() const				{return dbg_tex_name;}
+			const Frect& GetTextureRect(RectSegment idx) const
+			{
+				R_ASSERT(idx >= flFirst && idx <= flSecond);
+				return m_tex_rect[idx];
+			}
 			void SetTextureRect(Frect rect, RectSegment idx)
 			{
 				R_ASSERT(idx >= flFirst && idx <= flSecond);

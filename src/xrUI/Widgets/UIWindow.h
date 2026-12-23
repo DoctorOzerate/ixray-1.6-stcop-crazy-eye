@@ -134,6 +134,9 @@ public:
 	// HACK: Diagnostic for scripts that keep pointers to destroyed windows.
 	static	bool			IsAliveWindow		(const CUIWindow* Window);
 	static	bool			VerifyScriptAccess	(const CUIWindow* Window, const char* Method);
+#ifdef DEBUG_DRAW
+	static	u32				GetLiveWindowSnapshot(xr_vector<CUIWindow*>& Out);
+#endif
 
 	//прорисовка окна
 	virtual void			Draw				();
