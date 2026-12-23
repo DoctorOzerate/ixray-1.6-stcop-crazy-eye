@@ -6,6 +6,8 @@
 #include <imgui_internal.h>
 #include <imgui_user.h>
 
+ENGINE_API bool g_ui_show_red_debug_text = false;
+
 namespace
 {
 	bool ShowDemo = false;
@@ -69,6 +71,9 @@ void ImGuiTools::DrawMenu()
 	ImGui::Separator();
 
 	ImGui::MenuItem("Performance overlay", nullptr, &ShowPerformance);
+
+	ImGui::MenuItem("Show red debug labels (client/server stats)", nullptr, &g_ui_show_red_debug_text);
+	ImGui::SetItemTooltip("Red DEBUG_DRAW stats over the game: Client Objects, Server Objects, Interpolation Steps, Server updates size. Off by default.");
 
 	if (ImGui::BeginMenu("Theme"))
 	{

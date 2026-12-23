@@ -785,6 +785,10 @@ extern	Flags32	dbg_net_Draw_Flags;
 
 extern UI_API void draw_wnds_rects();
 
+#ifdef DEBUG_DRAW
+extern ENGINE_API bool g_ui_show_red_debug_text;
+#endif
+
 void CLevel::OnRender()
 {
 	inherited::OnRender();
@@ -899,18 +903,21 @@ void CLevel::OnRender()
 #endif
 
 		//---------------------------------------------------------------------
-		UI().Font().pFontStat->OutSet		(170,630);
-		UI().Font().pFontStat->SetHeight	(16.0f);
-		UI().Font().pFontStat->SetColor	(0xffff0000);
-
-		if(Server)UI().Font().pFontStat->OutNext	("Client Objects:      [%d]",Server->GetEntitiesNum());
-		UI().Font().pFontStat->OutNext		("Server Objects:      [%d]",Objects.o_count());
-		UI().Font().pFontStat->OutNext		("Interpolation Steps: [%d]", Level().GetInterpolationSteps());
-		if (Server)
+		if (g_ui_show_red_debug_text)
 		{
-			UI().Font().pFontStat->OutNext	("Server updates size: [%d]", Server->GetLastUpdatesSize());
+			UI().Font().pFontStat->OutSet		(170,630);
+			UI().Font().pFontStat->SetHeight	(16.0f);
+			UI().Font().pFontStat->SetColor	(0xffff0000);
+
+			if(Server)UI().Font().pFontStat->OutNext	("Client Objects:      [%d]",Server->GetEntitiesNum());
+			UI().Font().pFontStat->OutNext		("Server Objects:      [%d]",Objects.o_count());
+			UI().Font().pFontStat->OutNext		("Interpolation Steps: [%d]", Level().GetInterpolationSteps());
+			if (Server)
+			{
+				UI().Font().pFontStat->OutNext	("Server updates size: [%d]", Server->GetLastUpdatesSize());
+			}
+			UI().Font().pFontStat->SetHeight	(8.0f);
 		}
-		UI().Font().pFontStat->SetHeight	(8.0f);
 		//---------------------------------------------------------------------
 	}
 #endif
