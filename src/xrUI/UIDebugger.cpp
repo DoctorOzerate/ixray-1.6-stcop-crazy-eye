@@ -513,13 +513,19 @@ namespace
 			Entry.HasState = true;
 			Entry.WidgetLabel = WindowLabel(Window);
 			Entry.WidgetType = TypeName(Window);
-			Entry.NodePath = Window->WindowNodeName().c_str();
+			const char* Node = Window->WindowNodeName().c_str();
+			if (Node != nullptr)
+			{
+				Entry.NodePath = Node;
+			}
 			const auto SourceIt = S.Sources.find(Window);
 			if (SourceIt != S.Sources.end())
 			{
 				if (!SourceIt->second.XmlNodePath.empty())
 					Entry.NodePath = SourceIt->second.XmlNodePath;
-				Entry.XmlFile = SourceIt->second.XmlFile.c_str();
+				const char* XmlFile = SourceIt->second.XmlFile.c_str();
+				if (XmlFile != nullptr)
+					Entry.XmlFile = XmlFile;
 			}
 			Entry.Summary = Detail != nullptr ? xr_string(Detail) : DescribeStateChange(Before, After);
 		}
@@ -838,6 +844,15 @@ namespace
 		return Raw;
 	}
 
+	// CUIInteractiveBackground<...> and derived widgets (CUI_IB_Static, CUITrackBar, ...).
+	bool IsInteractiveBackground(CUIWindow* Window)
+	{
+		return Window != nullptr &&
+			(dynamic_cast<CUI_IB_FrameLineWnd*>(Window) != nullptr ||
+			 dynamic_cast<CUI_IB_FrameWindow*>(Window) != nullptr ||
+			 dynamic_cast<CUI_IB_Static*>(Window) != nullptr);
+	}
+
 	// Service parts are unnamed, textless internals of composite widgets: interactive button
 	// backgrounds (CUIInteractiveBackground<...>) and the state visuals they draw directly.
 	// They are listed only with View -> Show internal / service parts; by default a composite
@@ -855,8 +870,7 @@ namespace
 
 		for (CUIWindow* Probe = Window; Probe != nullptr; Probe = Probe->GetParent())
 		{
-			const char* Type = TypeName(Probe);
-			if (Type != nullptr && (strstr(Type, "CUIInteractiveBackground<") != nullptr || strstr(Type, "CUI_IB_") != nullptr))
+			if (IsInteractiveBackground(Probe))
 			{
 				return true;
 			}
