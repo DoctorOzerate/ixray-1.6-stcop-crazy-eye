@@ -569,6 +569,7 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	//  ,  
 	encyclopedia_registry->registry().init(ID());
 	game_news_registry->registry().init(ID());
+	contacts_registry->registry().init(ID());
 
 
 	if (!CInventoryOwner::net_Spawn(DC)) return false;

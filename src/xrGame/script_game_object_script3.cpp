@@ -150,6 +150,11 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 		.def("give_game_news",				(void (CScriptGameObject::*)(const char*,const char*,const char*,int,int))(&CScriptGameObject::GiveGameNews))
 		.def("give_game_news",				(void (CScriptGameObject::*)(const char*,const char*,const char*,int,int,int))(&CScriptGameObject::GiveGameNews))
 		.def("give_game_news",				(bool (CScriptGameObject::*)(const char*,const char*,Frect,int,int))(&CScriptGameObject::GiveGameNews))
+		.def("add_pda_contact",				&CScriptGameObject::AddPdaContact)
+		.def("has_pda_contact",				&CScriptGameObject::HasPdaContact)
+		.def("send_pda_direct_message",		&CScriptGameObject::SendPdaDirectMessage)
+		.def("add_pda_system_message",		&CScriptGameObject::AddPdaSystemMessage)
+		.def("add_pda_general_message",		&CScriptGameObject::AddPdaGeneralMessage)
 
         .def("give_talk_message",			(void (CScriptGameObject::*)(const char*,const char*,Frect,const char*))(&CScriptGameObject::AddIconedTalkMessage))
 		.def("give_talk_message",			(void (CScriptGameObject::*)(const char*,const char*,const char*))(&CScriptGameObject::AddIconedTalkMessage_old))//old version, must remove!

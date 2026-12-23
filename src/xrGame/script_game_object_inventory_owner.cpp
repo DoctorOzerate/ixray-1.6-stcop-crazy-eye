@@ -8,6 +8,7 @@
 #include "InventoryOwner.h"
 #include "InventoryVolumeSystem.h"
 #include "PDA.h"
+#include "PdaContacts.h"
 #include "xrMessages.h"
 #include "character_info.h"
 #include "GameTask.h"
@@ -147,6 +148,76 @@ bool  CScriptGameObject::GiveGameNews(const char* news, const char* texture_name
 		tex_rect,
 		delay,
 		show_time);
+}
+
+bool CScriptGameObject::AddPdaContact()
+{
+	if (!Actor())
+	{
+		return false;
+	}
+
+	const u16 id = static_cast<u16>(object().ID());
+	if (id == Actor()->ID())
+	{
+		return false;
+	}
+
+	return PdaContacts::AddKnown(id);
+}
+
+bool CScriptGameObject::HasPdaContact()
+{
+	if (!Actor())
+	{
+		return false;
+	}
+	return PdaContacts::IsKnown(static_cast<u16>(object().ID()));
+}
+
+bool CScriptGameObject::SendPdaDirectMessage(const char* text)
+{
+	if (!Actor() || !text || !text[0])
+	{
+		return false;
+	}
+
+	const u16 id = static_cast<u16>(object().ID());
+	if (id == Actor()->ID())
+	{
+		return false;
+	}
+
+	const shared_str translated = g_pStringTable->translate(text);
+	return PdaContacts::SendNpcDirect(id, translated.c_str());
+}
+
+bool CScriptGameObject::AddPdaSystemMessage(const char* text)
+{
+	if (!text || !text[0])
+	{
+		return false;
+	}
+
+	const shared_str translated = g_pStringTable->translate(text);
+	return PdaContacts::SendSystem(translated.c_str(), true);
+}
+
+bool CScriptGameObject::AddPdaGeneralMessage(const char* text, bool replyable)
+{
+	if (!Actor() || !text || !text[0])
+	{
+		return false;
+	}
+
+	const u16 id = static_cast<u16>(object().ID());
+	if (id == Actor()->ID())
+	{
+		return false;
+	}
+
+	const shared_str translated = g_pStringTable->translate(text);
+	return PdaContacts::SendGeneral(id, translated.c_str(), replyable);
 }
 
 void _give_news(const char* caption, const char* text, const char* texture_name, int delay, int show_time, int type)

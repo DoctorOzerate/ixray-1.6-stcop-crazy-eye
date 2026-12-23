@@ -19,6 +19,7 @@ public:
 	virtual			~CUIPdaListItem		();
 	virtual void	Init				(float x, float y, float width, float height);
 	virtual void	InitCharacter		(CInventoryOwner* pInvOwner);
+	virtual void	InitCharacter		(u16 id);
 	
 	virtual CUIWindow* ui_cast_window() { return this; }
 

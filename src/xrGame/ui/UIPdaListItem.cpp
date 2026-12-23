@@ -69,3 +69,9 @@ void CUIPdaListItem::InitCharacter(CInventoryOwner* pInvOwner)
 	VERIFY										(pInvOwner);
 	UIInfo->InitCharacter						(pInvOwner);
 }
+
+void CUIPdaListItem::InitCharacter(u16 id)
+{
+	VERIFY					(UIInfo);
+	UIInfo->InitCharacter	(id);
+}

@@ -10,6 +10,7 @@
 
 #include "InfoPortionDefs.h"
 #include "PdaMsg.h"
+#include "PdaContacts.h"
 #include "encyclopedia_article_defs.h"
 #include "alife_abstract_registry.h"
 #include "relation_registry_defs.h"
@@ -24,6 +25,7 @@
 using CInfoPortionRegistry = CALifeAbstractRegistry<u16, KNOWN_INFO_VECTOR>;
 using CRelationRegistry = CALifeAbstractRegistry<u16, RELATION_DATA>;
 using CGameNewsRegistry = CALifeAbstractRegistry<u16, GAME_NEWS_VECTOR>;
+using CContactsRegistry = CALifeAbstractRegistry<u16, PdaContactsData>;
 using CSpecificCharacterRegistry = CALifeAbstractRegistry<shared_str, int>;
 using CEncyclopediaRegistry = CALifeAbstractRegistry<u16, ARTICLE_VECTOR>;
 
@@ -33,6 +35,7 @@ public:
     CInfoPortionRegistry       m_info_portions;
     CRelationRegistry          m_character_relations;
     CGameNewsRegistry          m_game_news;
+    CContactsRegistry          m_contacts;
     CSpecificCharacterRegistry m_specific_characters;
     CMapLocationRegistry       m_map_locations;
     CGameTaskRegistry          m_game_tasks;

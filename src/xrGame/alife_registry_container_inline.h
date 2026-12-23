@@ -16,6 +16,8 @@ T& CALifeRegistryContainer::get()
         return m_character_relations;
     else if constexpr (std::is_same_v<T, CGameNewsRegistry>)
         return m_game_news;
+    else if constexpr (std::is_same_v<T, CContactsRegistry>)
+        return m_contacts;
     else if constexpr (std::is_same_v<T, CSpecificCharacterRegistry>)
         return m_specific_characters;
     else if constexpr (std::is_same_v<T, CMapLocationRegistry>)
@@ -42,6 +44,8 @@ const T& CALifeRegistryContainer::get() const
         return m_character_relations;
     else if constexpr (std::is_same_v<T, CGameNewsRegistry>)
         return m_game_news;
+    else if constexpr (std::is_same_v<T, CContactsRegistry>)
+        return m_contacts;
     else if constexpr (std::is_same_v<T, CSpecificCharacterRegistry>)
         return m_specific_characters;
     else if constexpr (std::is_same_v<T, CMapLocationRegistry>)

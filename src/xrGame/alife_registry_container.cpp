@@ -23,6 +23,10 @@ void CALifeRegistryContainer::load(IReader &file_stream)
 	m_game_tasks.load(file_stream);
 	m_actor_statistics.load(file_stream);
 	m_encyclopedia_registry.load(file_stream);
+
+	// New in the contacts feature: old saves end right after the encyclopedia registry.
+	if (file_stream.elapsed() > 0)
+		m_contacts.load(file_stream);
 }
 
 void CALifeRegistryContainer::save(IWriter &memory_stream)
@@ -37,6 +41,7 @@ void CALifeRegistryContainer::save(IWriter &memory_stream)
 	m_game_tasks.save(memory_stream);
 	m_actor_statistics.save(memory_stream);
 	m_encyclopedia_registry.save(memory_stream);
+	m_contacts.save(memory_stream);
 
 	memory_stream.close_chunk();
 }

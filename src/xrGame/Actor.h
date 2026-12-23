@@ -36,6 +36,7 @@ class CCustomOutfit;
 class CArmorBase;
 class CGameTaskRegistryWrapper;
 class CGameNewsRegistryWrapper;
+class CContactsRegistryWrapper;
 class CCharacterPhysicsSupport;
 class CActorCameraManager;
 // refs
@@ -219,6 +220,7 @@ public:
 			u32 GetPdaRankingStatRevision() const { return m_pdaRankingStatRevision; }
     CEncyclopediaRegistryWrapper*	encyclopedia_registry;
 	CGameNewsRegistryWrapper		*game_news_registry;
+	CContactsRegistryWrapper	*contacts_registry;
 	CCharacterPhysicsSupport		*m_pPhysics_support;
 
 	virtual const char*	Name        () const {return CInventoryOwner::Name();}
