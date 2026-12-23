@@ -2,6 +2,7 @@
 
 #include "../xrCore/_std_extensions.h"
 #include "imgui_impl_sdl3.h"
+#include "ImGuiTools.h"
 #include "IGame_Level.h"
 #include "IGame_Persistent.h"
 
@@ -103,6 +104,7 @@ bool CRenderDevice::InitRenderDevice(ERHI_API_LAYER API)
 	ImManager.PlatformInitCallback = []() { ImGui_ImplSDL3_InitForD3D(g_AppInfo.Window); };
 
 	ImManager.InitPlatform();
+	ImGuiTools::Register();
 
 	ImManager.ApplyMainViewport(DrawMainViewport);
 	ImManager.Subscribe("Dockspace", CImGuiManager::ERenderPriority::eHight, []()
@@ -161,7 +163,7 @@ bool CRenderDevice::InitRenderDevice(ERHI_API_LAYER API)
 				ImGui::SetItemTooltip("Post-Process Effector");
 
 					ImGui::MenuItem("Texture Editor", nullptr, &States[static_cast<u8>(EditorUI::Tools_TextureEditor)]);
-					ImGui::MenuItem("Quest Editor", nullptr, &States[static_cast<u8>(EditorUI::Tools_QuestEditor)]);
+					ImGui::MenuItem("Quest Debugger", nullptr, &States[static_cast<u8>(EditorUI::Tools_QuestEditor)]);
 					ImGui::MenuItem("OMF", nullptr, &States[static_cast<u8>(EditorUI::Tools_OMFEditor)]);
 					ImGui::MenuItem("Input", nullptr, &States[static_cast<u8>(EditorUI::Tools_InputManager)]);
 
@@ -212,6 +214,8 @@ bool CRenderDevice::InitRenderDevice(ERHI_API_LAYER API)
 
 				ImGui::EndMenu();
 			}
+
+			ImGuiTools::DrawMenu();
 
 			ImGui::MenuItem("Click `Alt`");
 			ImGui::EndMainMenuBar();

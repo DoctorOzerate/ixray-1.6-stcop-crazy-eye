@@ -120,6 +120,13 @@ public:
 
     auto GetID() const { return m_idx; }
 
+    // Read-only access for the in-game quest debugger
+    const xr_vector<shared_str>& GetCompleteInfos() const { return m_completeInfos; }
+    const xr_vector<shared_str>& GetFailInfos() const { return m_failInfos; }
+    const xr_vector<shared_str>& GetInfosOnComplete() const { return m_infos_on_complete; }
+    const xr_vector<shared_str>& GetInfosOnFail() const { return m_infos_on_fail; }
+    const SScriptTaskHelper& GetScriptHelper() const { return m_pScriptHelper; }
+
     auto GetTitle_script() const { return m_Title.c_str(); }
     void SetTitle_script(const char* title) { m_Title = title; }
 
