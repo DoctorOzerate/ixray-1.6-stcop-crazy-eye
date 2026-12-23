@@ -11,6 +11,7 @@
 #ifdef DEBUG
 #include "PHDebug.h"
 #include "../../xrUI/ui_base.h"
+extern ENGINE_API bool g_ui_show_red_debug_text;
 #endif
 #include "Hit.h"
 #include "PHDestroyable.h"
@@ -1063,7 +1064,7 @@ void CActor::g_SetAnimation( u32 mstate_rl )
 
 
 #ifdef DEBUG
-	if(bDebug && g_ShowAnimationInfo)
+	if(g_ui_show_red_debug_text && bDebug && g_ShowAnimationInfo)
 	{
 		UI().Font().pFontStat->OutSetI	(0,0);
 		UI().Font().pFontStat->OutNext("[%s]",mov_state[moving_idx]);
@@ -1078,7 +1079,7 @@ void CActor::g_SetAnimation( u32 mstate_rl )
 #endif
 
 #ifdef DEBUG
-	if ((Level().CurrentControlEntity() == this) && g_ShowAnimationInfo) {
+	if (g_ui_show_red_debug_text && (Level().CurrentControlEntity() == this) && g_ShowAnimationInfo) {
 		string128 buf;
 		xr_strcpy(buf,"");
 		if (isActorAccelerated(mstate_rl, IsZoomAimingMode()))		xr_strcat(buf,"Accel ");

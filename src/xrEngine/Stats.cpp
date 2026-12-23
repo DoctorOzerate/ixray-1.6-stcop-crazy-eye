@@ -11,6 +11,7 @@ int g_ErrorLineCount = 15;
 Flags32 g_stats_flags = {0};
 
 ENGINE_API bool g_bDisableRedText = false;
+extern ENGINE_API bool g_ui_show_red_debug_text;
 
 CStats::CStats	()
 {
@@ -252,7 +253,7 @@ void CStats::Show()
 #ifdef DEBUG
 	//////////////////////////////////////////////////////////////////////////
 	// PERF ALERT
-	if (!g_bDisableRedText)
+	if (!g_bDisableRedText && g_ui_show_red_debug_text)
 	{
 		CGameFont&	F_ = *((CGameFont*)pFont);
 		F_.SetColor						(color_rgba(255,16,16,255));
@@ -277,7 +278,7 @@ void CStats::Show()
 
 	//////////////////////////////////////////////////////////////////////////
 	// Show errors
-	if (!g_bDisableRedText && errors.size())
+	if (!g_bDisableRedText && g_ui_show_red_debug_text && errors.size())
 	{
 		CGameFont&	F_ = *((CGameFont*)pFont);
 		F_.SetColor	(color_rgba(255,16,16,191));
@@ -351,6 +352,8 @@ void CStats::Show()
 
 void	_LogCallback(const char* string)
 {
+	if (!g_ui_show_red_debug_text || g_bDisableRedText)
+		return;
 	if (string && '!' == string[0] && ' ' == string[1])
 		Device.Statistic->errors.emplace_back(string);
 }

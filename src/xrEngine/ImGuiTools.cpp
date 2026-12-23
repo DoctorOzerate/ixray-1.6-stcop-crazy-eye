@@ -72,8 +72,8 @@ void ImGuiTools::DrawMenu()
 
 	ImGui::MenuItem("Performance overlay", nullptr, &ShowPerformance);
 
-	ImGui::MenuItem("Show red debug labels (client/server stats)", nullptr, &g_ui_show_red_debug_text);
-	ImGui::SetItemTooltip("Red DEBUG_DRAW stats over the game: Client Objects, Server Objects, Interpolation Steps, Server updates size. Off by default.");
+	ImGui::MenuItem("Show red debug text (errors, alerts, stats, animations)", nullptr, &g_ui_show_red_debug_text);
+	ImGui::SetItemTooltip("Red debug overlays: log errors like '! attempt to use non-existent INFOPORTION', perf alerts, Client/Server stats and MSTATE animation info. Off by default.");
 
 	if (ImGui::BeginMenu("Theme"))
 	{
