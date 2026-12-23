@@ -965,15 +965,12 @@ void CUIDragItem::UnregisterDeviceSequences()
 
 CUIDragItem::~CUIDragItem()
 {
-	Msg("### [dnd] ~CUIDragItem %p parent=%p custom_draw=%p", this, m_pParent, m_custom_draw);
 	UnregisterDeviceSequences();
 	delete_data(m_custom_draw);
-	Msg("### [dnd] ~CUIDragItem done %p", this);
 }
 
 void CUIDragItem::SetCustomDraw(ICustomDrawDragItem* c)
 {
-	Msg("### [dnd] SetCustomDraw %p old=%p new=%p", this, m_custom_draw, c);
 	if (m_custom_draw)
 		xr_delete(m_custom_draw);
 	m_custom_draw = c;

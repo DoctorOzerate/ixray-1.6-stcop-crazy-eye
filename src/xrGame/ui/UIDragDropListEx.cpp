@@ -27,18 +27,6 @@ void QueuePendingDragItemDestroy(CUIDragItem* dragItem)
 		return;
 	}
 
-	int Duplicates = 0;
-	for (CUIDragItem* Existing : s_pendingDragItemDestroy)
-	{
-		if (Existing == dragItem)
-			++Duplicates;
-	}
-
-	Msg("### [dnd] queue %p parent=%p list=%p pending=%d dup=%d", dragItem, dragItem->ParentItem(), dragItem->BackList(),
-		(int)s_pendingDragItemDestroy.size(), Duplicates);
-	if (Duplicates > 0)
-		Msg("! [dnd] DUPLICATE queue %p", dragItem);
-
 	dragItem->UnregisterDeviceSequences();
 	s_pendingDragItemDestroy.push_back(dragItem);
 }
@@ -69,12 +57,9 @@ void CUIDragDropListEx::FlushPendingDragItemDestroy()
 	xr_vector<CUIDragItem*> pending;
 	pending.swap(s_pendingDragItemDestroy);
 
-	Msg("### [dnd] flush %d pending item(s)", (int)pending.size());
 	for (CUIDragItem* item : pending)
 	{
-		Msg("### [dnd] flush delete %p parent=%p list=%p", item, item->ParentItem(), item->BackList());
 		xr_delete(item);
-		Msg("### [dnd] flush deleted %p", item);
 	}
 }
 
@@ -89,8 +74,6 @@ void CUIDragDropListEx::BumpContentGeneration()
 
 void CUIDragDropListEx::EndDragSession()
 {
-	Msg("### [dnd] EndDragSession dragItem=%p", m_drag_item);
-
 	if (m_drag_item == nullptr)
 	{
 		FlushPendingDragItemDestroy();
@@ -311,7 +294,6 @@ void CUIDragDropListEx::DestroyDragItem()
 		return;
 	}
 
-	Msg("### [dnd] DestroyDragItem list=%p dragItem=%p parent=%p", this, dragItem, dragItem->ParentItem());
 	m_drag_item = nullptr;
 
 	if (CUIWindow* parent = GetParent())
