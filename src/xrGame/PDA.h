@@ -45,6 +45,7 @@ public:
 	void TurnOff() { m_bTurnedOff = true; }
 
 	bool IsActive() { return IsOn(); }
+	float ContactRadius() const { return m_fRadius; }
 	bool IsOn() { return !m_bTurnedOff; }
 	bool IsOff() { return m_bTurnedOff; }
 

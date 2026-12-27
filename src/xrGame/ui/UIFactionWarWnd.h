@@ -33,6 +33,9 @@ private:
 	CUIStatic*			m_center_background2;
 
 	CUIStatic*			m_target_static;
+	CUIStatic* m_board[10][3]{};
+	CUIStatic* m_values[2][3]{};
+	void UpdateStandings();
 	CUIStatic*			m_target_caption;       // our
 	Fvector2			m_tc_pos;
 	CUIStatic*			m_target_desc;

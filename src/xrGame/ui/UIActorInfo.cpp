@@ -5,6 +5,10 @@
 #include "../../xrUI/UIXmlInit.h"
 #include "../Level.h"
 #include "../Actor.h"
+#include "../ActorCondition.h"
+#include "../Inventory.h"
+#include "../Inventory_Item.h"
+#include "../../xrUI/Widgets/UITabButton.h"
 #include "../../xrUI/UIHelper.h"
 #include "UIInventoryUtilities.h"
 #include "../../xrUI/Widgets/UIFrameWindow.h"
@@ -38,6 +42,8 @@ namespace
 
 	// Registry: configs\misc\koster_achievements.ltx. Received state lives in the profile
 	// (app_data_root\koster_achievements.ltx), never in the save - one hero, many saves.
+	bool IsKosterAchievementReceived(const shared_str& Id);
+
 	void LoadKosterAchievements(xr_vector<SKosterAchievement>& Out)
 	{
 		string_path fn;
@@ -64,7 +70,9 @@ namespace
 			Item.Icon = ini.r_string(Id, "icon");
 			Item.Global = ini.r_bool(Id, "global");
 			Item.Hidden = ini.r_bool(Id, "hidden");
-			Item.Received = ini.r_bool(Id, "received");
+			Item.Received = ini.r_bool(Id, "received") || IsKosterAchievementReceived(Item.Id);
+			if (Item.Hidden && !Item.Received)
+				continue;
 			Item.Target = int(ini.r_u32(Id, "target"));
 			Item.Progress = int(ini.r_u32(Id, "progress"));
 			Out.push_back(Item);
@@ -137,6 +145,52 @@ void CUIActorInfoWnd::Init()
 		m_statTabs->SetAutoDelete(true);
 		AttachChild(m_statTabs);
 		CUIXmlInit::InitTabControl(uiXml, "stat_tabs", 0, m_statTabs);
+		m_statTabs->SetMessageTarget(this);
+		m_statTabs->SelectTabSilently(m_statTab);
+		const int count = int(m_statTabs->GetTabsCount());
+		float overlap = 36.f;
+		UI().ClientToScreenScaledWidth(overlap);
+		for (int i = 0; i < count; ++i)
+		{
+			auto* button = m_statTabs->GetButtonByIndex(i);
+			const float step = (m_statTabs->GetWidth() - overlap) / count;
+			button->SetWndPos(Fvector2().set(i * step, 0.f));
+			button->SetWidth(step + overlap);
+		}
+	}
+	if (uiXml.GetNodesNum(uiXml.GetRoot(), "gear_name") == 5 && uiXml.GetNodesNum(uiXml.GetRoot(), "gear_value") == 5)
+	{
+		m_loadout = new CUIWindow();
+		m_loadout->SetAutoDelete(true);
+		UIInfoFrame->AttachChild(m_loadout);
+		xml_init.InitWindow(uiXml, "loadout", 0, m_loadout);
+		for (int i = 0; i < 5; ++i)
+		{
+			m_gearNames[i] = new CUIStatic();
+			m_gearCondition[i] = new CUIStatic();
+			xml_init.InitStatic(uiXml, "gear_name", i, m_gearNames[i]);
+			xml_init.InitStatic(uiXml, "gear_value", i, m_gearCondition[i]);
+			for (auto* st : {m_gearNames[i], m_gearCondition[i]})
+			{
+				st->SetAutoDelete(true);
+				m_loadout->AttachChild(st);
+			}
+		}
+	}
+	if (uiXml.GetNodesNum(uiXml.GetRoot(), "vital") == 3 && uiXml.GetNodesNum(uiXml.GetRoot(), "vital_bar") == 3)
+	{
+		for (int i = 0; i < 3; ++i)
+		{
+			m_vitals[i] = new CUIStatic();
+			m_bars[i] = new CUIStatic();
+			xml_init.InitStatic(uiXml, "vital", i, m_vitals[i]);
+			xml_init.InitStatic(uiXml, "vital_bar", i, m_bars[i]);
+			for (auto* widget : {m_vitals[i], m_bars[i]})
+			{
+				widget->SetAutoDelete(true);
+				UICharIconFrame->AttachChild(widget);
+			}
+		}
 	}
 
 	UIDetailList							= new CUIScrollView();UIDetailList->SetAutoDelete(true);
@@ -212,8 +266,31 @@ void CUIActorInfoWnd::Show(bool status)
 	FillPointsInfo							();
 }
 
+void CUIActorInfoWnd::UpdateVitals()
+{
+	if (!m_vitals[0] || !g_actor) return;
+	auto& state = g_actor->conditions();
+	const float values[] = {state.GetHealth(), state.GetPower(), state.GetSatiety()};
+	for (int i = 0; i < 3; ++i)
+	{
+		const int value = std::min(100, std::max(0, int(values[i] * 100.f + 0.5f)));
+		if (m_percent[i] == value) continue;
+		m_percent[i] = value;
+		string32 number;
+		xr_sprintf(number, "%d%%", value);
+		m_vitals[i]->SetText(number);
+		const u32 color = value <= 20 ? color_rgba(226,86,72,255) :
+			value <= 45 ? color_rgba(232,163,61,255) : color_rgba(142,196,110,255);
+		m_bars[i]->Show(value > 0);
+		m_bars[i]->SetWidth(1.13f * value);
+		m_bars[i]->SetTextureColor(color);
+		m_vitals[i]->SetTextColor(color);
+	}
+}
+
 void CUIActorInfoWnd::Update()
 {
+	UpdateVitals();
 	inherited::Update();
 
 	if (m_actorPreview && m_actorPreview->IsShown())
@@ -275,16 +352,7 @@ void CUIActorInfoWnd::FillPointsInfo			()
 				itm->m_text2->SetTextColor			(InventoryUtilities::GetReputationColor(Actor()->Reputation()));
 			}else if (itm->m_id == "achievements")
 			{
-				xr_vector<SKosterAchievement> AchList;
-				LoadKosterAchievements(AchList);
-				int Received = 0;
-				for (const SKosterAchievement& Ach : AchList)
-				{
-					if (Ach.Received || IsKosterAchievementReceived(Ach.Id))
-						++Received;
-				}
-				xr_sprintf(buff, "%d/%d", Received, (int)AchList.size());
-				itm->m_text2->SetTextST(buff);
+				itm->m_text2->SetText("");
 			}else
 			{
 				s32 _totl = Actor()->StatisticMgr().GetSectionPoints(itm->m_id);
@@ -316,6 +384,46 @@ void CUIActorInfoWnd::FillPointsInfo			()
 	}
 	FillMasterPart						(&uiXml, "total");
 #endif
+	if (m_statTabs)
+	{
+		const float height = std::min(206.f, 30.f * float(UIMasterList->GetSize()));
+		float top = UIMasterList->GetWndPos().y + height + 6.f;
+		if (m_loadout)
+		{
+			m_loadout->Show(m_statTab == "combat");
+			if (m_loadout->IsShown())
+			{
+				m_loadout->SetWndPos(Fvector2().set(17.f, top));
+				top += m_loadout->GetHeight() + 6.f;
+				const int slots[] = {INV_SLOT_2, INV_SLOT_3, PISTOL_SLOT_NEW, OUTFIT_SLOT, HELMET_SLOT};
+				for (int i = 0; i < 5; ++i)
+				{
+					auto* item = Actor()->inventory().ItemFromSlot(slots[i]);
+					if (!item)
+					{
+						m_gearNames[i]->SetTextST("koster_hero_empty_slot");
+						m_gearNames[i]->SetTextColor(color_rgba(120,128,136,255));
+						m_gearCondition[i]->SetText("");
+						continue;
+					}
+					m_gearNames[i]->SetText(item->NameItem());
+					m_gearNames[i]->SetTextColor(color_rgba(222,226,228,255));
+					const int percent = int(item->GetConditionToShow() * 100.f + 0.5f);
+					string32 text;
+					xr_sprintf(text, "%d%%", percent);
+					m_gearCondition[i]->SetText(text);
+					m_gearCondition[i]->SetTextColor(percent < 30 ? color_rgba(226,86,72,255) :
+						percent < 65 ? color_rgba(232,163,61,255) : color_rgba(142,196,110,255));
+				}
+			}
+		}
+		UIMasterList->Show(height > 0.f);
+		UIMasterList->SetHeight(std::max(1.f, height));
+		UIInfoHeader->SetWndPos(Fvector2().set(2.f, top));
+		UIDetailList->SetWndPos(Fvector2().set(17.f, top + 36.f));
+		UIDetailList->SetHeight(UIInfoFrame->GetHeight() - top - 48.f);
+		UIDetailList->SetScrollPos(0);
+	}
 	if (m_statTab == "ach")
 	{
 		FillPointsDetail("achievements");
@@ -379,12 +487,6 @@ void CUIActorInfoWnd::FillAchievementsDetail(CUIXml* xml, const char* path)
 	xr_vector<SKosterAchievement> List;
 	LoadKosterAchievements(List);
 
-	for (SKosterAchievement& Item : List)
-	{
-		if (IsKosterAchievementReceived(Item.Id))
-			Item.Received = true;
-	}
-
 	auto AddRow = [&](const char* Text1, const char* Text2, const char* Text3) -> CUIActorStaticticDetail*
 	{
 		CUIActorStaticticDetail* It = new CUIActorStaticticDetail();
@@ -403,6 +505,8 @@ void CUIActorInfoWnd::FillAchievementsDetail(CUIXml* xml, const char* path)
 	{
 		CUIActorStaticticDetail* It = new CUIActorStaticticDetail();
 		It->Init(xml, path, 0);
+		It->SetHeight(38.f);
+		It->m_text1->SetWndPos(Fvector2().set(0.f, 6.f));
 		It->m_text1->SetTextST(Key);
 		It->m_text1->SetTextColor(color_rgba(232, 163, 61, 255));
 		UIDetailList->AddWindow(It, true);
@@ -418,7 +522,9 @@ void CUIActorInfoWnd::FillAchievementsDetail(CUIXml* xml, const char* path)
 		Row->AttachChild(Icon);
 		CUIXmlInit::InitStatic(*xml, "detail_part_achievements:icon", 0, Icon);
 		Icon->InitTexture(Item.Icon.c_str());
-		Icon->SetWndSize(Fvector2().set(44.0f, 44.0f));
+		const float aspect = UI().ClientToScreenScaledY(1.f) / std::max(0.01f, UI().ClientToScreenScaledX(1.f));
+		Icon->SetWndSize(Fvector2().set(62.f * aspect, 62.f));
+		Icon->SetWndPos(Fvector2().set((78.f - Icon->GetWidth()) * 0.5f, 14.f));
 	};
 
 	auto AddDesc = [&](CUIActorStaticticDetail* Row, const SKosterAchievement& Item)
@@ -428,6 +534,9 @@ void CUIActorInfoWnd::FillAchievementsDetail(CUIXml* xml, const char* path)
 		Row->AttachChild(Desc);
 		CUIXmlInit::InitStatic(*xml, "detail_part_achievements:desc", 0, Desc);
 		Desc->SetTextST(Item.Desc.c_str());
+		Desc->SetTextComplexMode(true);
+		Desc->AdjustHeightToText();
+		Row->SetHeight(std::max(98.f, Desc->GetHeight() + 68.f));
 	};
 
 	auto AddProgress = [&](CUIActorStaticticDetail* Row, float Fraction)
@@ -447,6 +556,9 @@ void CUIActorInfoWnd::FillAchievementsDetail(CUIXml* xml, const char* path)
 		Row->AttachChild(Fill);
 		CUIXmlInit::InitStatic(*xml, "detail_part_achievements:progress_fill", 0, Fill);
 
+		Back->SetWndPos(Fvector2().set(83.f, Row->GetHeight() - 19.f));
+		Fill->SetWndPos(Back->GetWndPos());
+		Fill->Show(Fraction > 0.f);
 		Fvector2 Size = Fill->GetWndSize();
 		Size.x *= Fraction;
 		Fill->SetWndSize(Size);
@@ -459,6 +571,7 @@ void CUIActorInfoWnd::FillAchievementsDetail(CUIXml* xml, const char* path)
 			++ReceivedCount;
 	}
 
+	UIInfoHeader->GetTitleStatic()->SetTextST("st_koster_ach_list");
 	if (ReceivedCount > 0)
 	{
 		AddHeader("st_koster_ach_header_received");
@@ -477,7 +590,7 @@ void CUIActorInfoWnd::FillAchievementsDetail(CUIXml* xml, const char* path)
 	bool bPending = false;
 	for (const SKosterAchievement& Item : List)
 	{
-		if (!Item.Received && !Item.Hidden)
+		if (!Item.Received)
 			bPending = true;
 	}
 	if (bPending)
@@ -485,7 +598,7 @@ void CUIActorInfoWnd::FillAchievementsDetail(CUIXml* xml, const char* path)
 		AddHeader("st_koster_ach_header_pending");
 		for (const SKosterAchievement& Item : List)
 		{
-			if (Item.Received || Item.Hidden)
+			if (Item.Received)
 				continue;
 
 			const int Left = Item.Target > Item.Progress ? Item.Target - Item.Progress : 0;
@@ -502,24 +615,6 @@ void CUIActorInfoWnd::FillAchievementsDetail(CUIXml* xml, const char* path)
 		}
 	}
 
-	bool bHidden = false;
-	for (const SKosterAchievement& Item : List)
-	{
-		if (!Item.Received && Item.Hidden)
-			bHidden = true;
-	}
-	if (bHidden)
-	{
-		AddHeader("st_koster_ach_header_hidden");
-		for (const SKosterAchievement& Item : List)
-		{
-			if (Item.Received || !Item.Hidden)
-				continue;
-
-			CUIActorStaticticDetail* Row = AddRow("koster_ach_hidden_name", "st_koster_ach_hidden_status", nullptr);
-			AddIcon(Row, Item);
-		}
-	}
 }
 
 void CUIActorInfoWnd::FillPointsDetail(const shared_str& id)
@@ -558,7 +653,14 @@ void CUIActorInfoWnd::FillPointsDetail(const shared_str& id)
 	vStatDetailData::const_iterator it		= section.data.begin();
 	vStatDetailData::const_iterator it_e	= section.data.end();
 
-	int _cntr = 0;
+	if (it == it_e && m_statTabs)
+	{
+		auto* empty = new CUIActorStaticticDetail();
+		empty->Init(&uiXml, path, 0);
+		empty->m_text1->SetTextST("koster_stat_empty");
+		UIDetailList->AddWindow(empty, true);
+	}
+	int _cntr = 1;
 	string64 buff;
 	for(;it!=it_e;++it,++_cntr)
 	{
@@ -816,7 +918,7 @@ bool CUIActorStaticticHeader::OnMouseDown	(int mouse_btn)
 void CUIActorStaticticHeader::SetSelected(bool b)
 {
 	CUISelectable::SetSelected(b);
-	m_text1->SetTextColor( subst_alpha(m_text1->TextItemControl()->GetTextColor(), b?255:m_stored_alpha ));
+	m_text1->SetTextColor(b ? color_rgba(232,163,61,255) : color_rgba(166,175,183,m_stored_alpha));
 	if(b){ 
 		m_actorInfoWnd->FillPointsDetail			(m_id);
 	}

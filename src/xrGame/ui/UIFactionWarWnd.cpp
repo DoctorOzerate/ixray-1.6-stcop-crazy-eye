@@ -10,6 +10,7 @@
 #include "UIFactionWarWnd.h"
 #include <string>
 #include <vector>
+#include <sstream>
 #include "../../xrEngine/xr_input.h"
 #include "../../xrUI/UIXmlInit.h"
 #include "../../xrUI/Widgets/UIProgressBar.h"
@@ -199,6 +200,26 @@ void CUIFactionWarWnd::Init()
 	m_target_static			= UIHelper::CreateStatic( xml, "target_static", this );
 	m_target_caption		= UIHelper::CreateStatic( xml, "target_caption", this );
 	m_tc_pos				= m_target_caption->GetWndPos();
+	if (xml.NavigateToNode("ranking"))
+	{
+		UIHelper::CreateStatic(xml, "ranking", this);
+		for (int i = 0; i < 10; ++i)
+		{
+			for (int j = 0; j < 3; ++j)
+			{
+				auto* cell = UIHelper::CreateStatic(xml, j == 0 ? "rank_name" : j == 1 ? "rank_squads" : "rank_power", this);
+				m_board[i][j] = cell;
+				cell->SetWndPos(Fvector2().set(cell->GetWndPos().x, cell->GetWndPos().y + i * 27.f));
+			}
+		}
+		for (int i = 0; i < 2; ++i)
+			for (int j = 0; j < 3; ++j)
+			{
+				auto* value = UIHelper::CreateStatic(xml, j == 0 ? "power_value" : j == 1 ? "squad_value" : "supply_value", this);
+				m_values[i][j] = value;
+				if (i) value->SetWndPos(Fvector2().set(696.f, value->GetWndPos().y));
+			}
+	}
 
 	m_target_desc			= UIHelper::CreateStatic( xml, "target_decs", this );
 	m_td_pos				= m_target_desc->GetWndPos();
@@ -469,6 +490,51 @@ void CUIFactionWarWnd::UpdateInfo()
 	m_pb_enemy_resource->SetProgressPos(  m_enemy_faction.resource );
 	
 	set_amount_enemy_bonus( m_enemy_faction.bonus );
+	UpdateStandings();
+}
+
+void CUIFactionWarWnd::UpdateStandings()
+{
+	if (!m_board[0][0]) return;
+	for (int i = 0; i < 2; ++i)
+	{
+		const auto& side = i ? m_enemy_faction : m_our_faction;
+		string64 text;
+		xr_sprintf(text, "%.0f", double(side.power));
+		m_values[i][0]->SetText(text);
+		xr_sprintf(text, "%d", int(side.member_count));
+		m_values[i][1]->SetText(text);
+		xr_sprintf(text, "%.1f / 5", double(side.resource));
+		m_values[i][2]->SetText(text);
+		auto* logo = i ? m_enemy_icon : m_our_icon;
+		auto* frame = i ? m_enemy_icon_over : m_our_icon_over;
+		const Frect rect = logo->GetTextureRect();
+		const float ratio = UI().ClientToScreenScaledY(1.f) / std::max(0.01f, UI().ClientToScreenScaledX(1.f));
+		const float aspect = rect.width() * ratio / std::max(rect.height(), 1.f);
+		const float w = std::min(264.f, 196.f * aspect);
+		const float h = w / std::max(aspect, 0.01f);
+		for (auto* st : {logo, frame})
+		{
+			st->SetWndPos(Fvector2().set((i ? 828.f : 196.f) - w * 0.5f, 200.f - h * 0.5f));
+			st->SetWndSize(Fvector2().set(w, h));
+		}
+	}
+	const char* rows = nullptr;
+	PdaScriptBridge::TryCall("pda.koster_fw_standings", rows);
+	std::istringstream input(rows ? rows : "");
+	for (auto& cells : m_board)
+	{
+		std::string id, name, squads, power;
+		const bool valid = bool(input >> id >> name >> squads >> power);
+		for (auto* cell : cells) cell->Show(valid);
+		if (!valid) continue;
+		cells[0]->SetTextST(name.c_str());
+		cells[1]->SetText(squads.c_str());
+		cells[2]->SetText(power.c_str());
+		const u32 color = id == m_our_faction.get_faction_id2().c_str() ? color_rgba(232,163,61,255) :
+			id == m_enemy_faction.get_faction_id2().c_str() ? color_rgba(110,178,214,255) : color_rgba(202,210,217,255);
+		for (auto* cell : cells) cell->SetTextColor(color);
+	}
 }
 
 void CUIFactionWarWnd::UpdateWarStates( FactionState const& faction )

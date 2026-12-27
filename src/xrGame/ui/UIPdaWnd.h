@@ -61,6 +61,7 @@ protected:
 	xr_vector<Fvector2>		m_sign_places_main;
 	xr_vector<pda_section::part> m_updateBadgeSections;
 	float					m_tab_layout_left = 0.0f;
+	bool m_adaptiveTabs = false;
 	float					m_tab_layout_right = 0.0f;
 
 	UIHint*					m_hint_wnd;

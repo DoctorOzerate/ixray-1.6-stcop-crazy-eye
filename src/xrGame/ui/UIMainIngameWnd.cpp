@@ -1,4 +1,5 @@
 #include "StdAfx.h"
+namespace KosterDM { bool ReplacesHint(); }
 
 #include "UIMainIngameWnd.h"
 #include "UIMessagesWindow.h"
@@ -1080,7 +1081,7 @@ void CUIMainIngameWnd::RenderQuickInfos()
 
 	// KOSTER: при включённых метках штатный quickhelp ("Поднять предмет (F)") не показываем
 	extern bool g_koster_dotmarks_enabled;
-	if (g_koster_dotmarks_enabled) { UIStaticQuickHelp->SetText(""); return; }
+	if (g_koster_dotmarks_enabled && KosterDM::ReplacesHint()) { UIStaticQuickHelp->Show(false); return; }
 
 	static CGameObject* LastObject = nullptr;
 	const shared_str& Action = pActor->GetDefaultActionForObject();

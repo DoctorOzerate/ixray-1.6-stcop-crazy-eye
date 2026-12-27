@@ -38,7 +38,7 @@ private:
 
 	CUI3tButton*			m_BtnTaskListWnd;
 	STaskWndFeatures		m_features;
-	CUIStatic*				m_second_task_index;
+
 	CUIStatic*				m_devider;
 	u32						m_actual_frame;
 

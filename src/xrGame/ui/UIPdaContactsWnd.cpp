@@ -1,6 +1,15 @@
 #include "StdAfx.h"
 #include "UIPdaContactsWnd.h"
+#include "../../xrUI/Widgets/UI3dStatic.h"
+#include "../../xrUI/Widgets/UITabButton.h"
+#include "../../Include/xrRender/RenderVisual.h"
+#include "../../Include/xrRender/Kinematics.h"
+#include "../../Include/xrRender/KinematicsAnimated.h"
+extern bool g_koster_contact_portraits;
 #include "../PdaContacts.h"
+#include "../game_news.h"
+#include "../alife_registry_wrappers.h"
+#include "../../xrUI/Widgets/UICheckButton.h"
 #include "../PDA.h"
 #include "../Level.h"
 #include "../entity_alive.h"
@@ -152,6 +161,7 @@ CUIPdaContactsWnd::~CUIPdaContactsWnd()
 void CUIPdaContactsWnd::Show(bool status)
 {
 	inherited::Show(status);
+	if (!status) UpdatePortrait();
 	if (status)
 	{
 		m_feedDay = 0;
@@ -188,7 +198,9 @@ void CUIPdaContactsWnd::SendMessage(CUIWindow* pWnd, s16 msg, void* pData)
 	}
 	else if (msg == BUTTON_CLICKED)
 	{
-		if (pWnd == m_actionButton)
+		if (m_dialogCheck && pWnd == m_dialogCheck)
+			Reload();
+		else if (pWnd == m_actionButton)
 		{
 			OnActionClicked();
 		}
@@ -263,9 +275,81 @@ void CUIPdaContactsWnd::Init()
 		xml_init.InitTabControl(*_layoutXml, "section_tab", 0, m_sectionTabs);
 		m_sectionTabs->SetMessageTarget(this);
 		m_sectionTabs->SelectTabSilently("contacts_known");
+		if (_layoutXml->NavigateToNode("dossier"))
+		{
+			float overlap = -3.f;
+			UI().ClientToScreenScaledWidth(overlap);
+			const int count = int(m_sectionTabs->GetTabsCount());
+			for (int i = 0; i < count; ++i)
+			{
+				const float step = (m_sectionTabs->GetWidth() - overlap) / count;
+				auto* button = m_sectionTabs->GetButtonByIndex(i);
+				button->SetWndPos(Fvector2().set(i * step, 0.f));
+				button->SetWidth(step + overlap);
+			}
+		}
 		m_section = eContactsKnown;
 	}
 
+	if (UIRightFrame && UIRightFrameHeader && _layoutXml->NavigateToNode("dossier") && _layoutXml->GetNodesNum(_layoutXml->GetRoot(), "field") == 5)
+	{
+		m_card = new CUIWindow();
+		m_card->SetAutoDelete(true);
+		UIRightFrame->AttachChild(m_card);
+		xml_init.InitWindow(*_layoutXml, "dossier", 0, m_card);
+		if (_layoutXml->NavigateToNode("compact_header"))
+		{
+			auto createHeader = [&](LPCSTR name)
+			{
+				auto* header = new CUIWindow();
+				header->SetAutoDelete(true);
+				m_card->AttachChild(header);
+				xml_init.InitWindow(*_layoutXml, name, 0, header);
+				return header;
+			};
+			m_fullHeader = createHeader("full_header");
+			m_compactHeader = createHeader("compact_header");
+			m_compactHeader->Show(false);
+		}
+		m_portrait = new CUI3dStatic();
+		m_portrait->SetAutoDelete(true);
+		m_card->AttachChild(m_portrait);
+		xml_init.InitStatic(*_layoutXml, "portrait", 0, m_portrait);
+		m_portrait->SetXYZ(0.f, deg2rad(180.f), 0.f);
+		m_portrait->SetScaleFactor(2.35f);
+		m_portrait->SetIconOffset(Fvector2().set(0.f, 0.68f));
+		m_photo = UIHelper::CreateStatic(*_layoutXml, "photo", m_card);
+		m_noSelection = UIHelper::CreateStatic(*_layoutXml, "no_selection", UIRightFrame);
+		for (int i = 0; i < 5; ++i)
+		{
+			m_fields[i] = new CUIStatic();
+			m_fields[i]->SetAutoDelete(true);
+			m_card->AttachChild(m_fields[i]);
+			xml_init.InitStatic(*_layoutXml, "field", i, m_fields[i]);
+			if (m_compactHeader)
+			{
+				m_fullFields[i] = m_fields[i]->GetWndRect();
+				const float x = _layoutXml->ReadAttribFlt("field", i, "compact_x");
+				const float y = _layoutXml->ReadAttribFlt("field", i, "compact_y");
+				const float width = _layoutXml->ReadAttribFlt("field", i, "compact_width");
+				m_compactFields[i].set(x, y, x + width, y + m_fields[i]->GetHeight());
+			}
+		}
+		m_card->Show(false);
+	}
+	if (_layoutXml->NavigateToNode("dialog_check"))
+	{
+		m_dialogCheck = new CUICheckButton();
+		m_dialogCheck->SetAutoDelete(true);
+		UIFrameContacts->AttachChild(m_dialogCheck);
+		xml_init.InitCheck(*_layoutXml, "dialog_check", 0, m_dialogCheck);
+		m_dialogCheck->SetMessageTarget(this);
+		m_dialogCheck->SetCheck(_layoutXml->ReadAttribInt("dialog_check", 0, "checked", 0) != 0);
+		m_dialogLabel = UIHelper::CreateStatic(*_layoutXml, "dialog_label", UIFrameContacts);
+		m_dialogList = UIHelper::CreateScrollView(*_layoutXml, "dialog_list", UIFrameContacts);
+		m_dialogEmpty = UIHelper::CreateStatic(*_layoutXml, "dialog_empty", UIFrameContacts);
+		m_dialogDivider = UIHelper::CreateStatic(*_layoutXml, "dialog_divider", UIFrameContacts);
+	}
 	if (_layoutXml->NavigateToNode("date_button"))
 	{
 		m_dateButton = new CUI3tButton();
@@ -277,6 +361,7 @@ void CUIPdaContactsWnd::Init()
 	}
 
 	UIDetailsWnd						= UIHelper::CreateScrollView(*_layoutXml, PdaXml::ContactsDetailList, UIRightFrame, false);
+	if (UIDetailsWnd) m_fullDetails = UIDetailsWnd->GetWndRect();
 
 	if (_layoutXml->NavigateToNode("empty_text"))
 	{
@@ -412,12 +497,21 @@ void CUIPdaContactsWnd::Update()
 		}
 	}
 
+	if (m_section == eContactsFeed && !m_chatActive && m_dialogList && g_actor &&
+		m_newsCount != g_actor->game_news_registry->registry().objects().size())
+		Reload();
 	UpdateContactDistance();
+	UpdatePortrait();
 	inherited::Update();
 }
 
 void CUIPdaContactsWnd::ResetContactDistance()
 {
+	if (m_card)
+	{
+		m_card->Show(false);
+		UIRightFrameHeader->GetTitleStatic()->SetTextST("pda_contacts_dossier");
+	}
 	m_detailsDistanceText = nullptr;
 	m_detailsDistanceContact = u16(-1);
 	m_detailsDistanceLast.clear();
@@ -430,14 +524,110 @@ void CUIPdaContactsWnd::SetContactDistanceText(u16 npcId, CUIStatic* control)
 	m_detailsDistanceLast.clear();
 }
 
+bool CUIPdaContactsWnd::ShowDossier(u16 id, const char* name, const char* icon, const char* faction, const char* rank, const char* reputation, const char* attitude)
+{
+	if (!m_card || m_chatActive) return false;
+	m_card->Show(true);
+	UIRightFrameHeader->GetTitleStatic()->SetText(name);
+	m_photo->InitTexture(icon && *icon ? icon : "ui_iconsTotal_grouping");
+	m_photo->SetStretchTexture(true);
+	const char* fields[] = {faction, rank, reputation, attitude};
+	for (int i = 0; i < 4; ++i) m_fields[i]->SetText(fields[i]);
+	SetContactDistanceText(id, m_fields[4]);
+	m_nextDistance = 0;
+	UpdateContactDistance();
+	UpdatePortrait();
+	return true;
+}
+
+// The preview owns a duplicate skeleton. Preserve breathing and neck translation,
+ // but keep the head facing the viewer instead of inheriting the idle pose's turn.
+static void _BCL FaceContactCamera(CBoneInstance* bone)
+{
+	const auto* facing = static_cast<const Fmatrix*>(bone->callback_param());
+	if (!facing) return;
+	const Fvector position = bone->mTransform.c;
+	bone->mTransform = *facing;
+	bone->mTransform.c = position;
+}
+
+void CUIPdaContactsWnd::UpdatePortrait()
+{
+	if (!m_portrait) return;
+	const bool visible = g_actor && g_koster_contact_portraits && m_card->IsShown() && !m_chatActive && IsShown() && m_selectedContact != u16(-1);
+	auto* npc = visible ? Level().Objects.net_Find(m_selectedContact) : nullptr;
+	auto* pda = npc ? g_actor->GetPDA() : nullptr;
+	auto* living = npc && !npc->getDestroy() ? npc->cast_entity_alive() : nullptr;
+	const bool nearby = living && living->g_Alive() && pda && pda->IsOn() &&
+		g_actor->Position().distance_to_sqr(npc->Position()) <= _sqr(pda->ContactRadius());
+	const u16 id = nearby ? m_selectedContact : u16(-1);
+	if (id != m_modelId)
+	{
+		m_modelId = id;
+		m_portrait->SetVisual(nullptr);
+		if (id != u16(-1))
+		{
+			if (npc && npc->Visual() && npc->Visual()->dcast_PKinematicsAnimated())
+				m_portrait->SetVisual(npc->Visual());
+			auto* model = m_portrait->GetVisual();
+			auto* anim = model ? model->dcast_PKinematicsAnimated() : nullptr;
+			if (anim)
+			{
+				for (const char* name : {"norm_idle_1", "norm_torso_0_idle_1", "head_idle_0"})
+				{
+					const MotionID motion = anim->ID_Cycle_Safe(name);
+					if (motion) anim->PlayCycle(motion, true);
+				}
+				auto* bones = model->dcast_PKinematics();
+				const u16 head = bones->LL_BoneID("bip01_head");
+				if (head != BI_NONE)
+				{
+					xr_vector<Fmatrix> bind;
+					bones->LL_GetBindTransform(bind);
+					m_headFacing = bind[head];
+					bones->LL_GetBoneInstance(head).set_callback(bctCustom, &FaceContactCamera, &m_headFacing);
+				}
+				m_portrait->FreezeBounds();
+			}
+			else m_portrait->SetVisual(nullptr);
+		}
+	}
+	auto* model = m_portrait->GetVisual();
+	m_portrait->Show(model != nullptr);
+	m_photo->Show(model == nullptr);
+	const bool compact = !model && m_card->IsShown() && !m_chatActive;
+	if (m_compactHeader && m_compactHeader->IsShown() != compact)
+	{
+		m_fullHeader->Show(!compact);
+		m_compactHeader->Show(compact);
+		for (int i = 0; i < 5; ++i)
+			m_fields[i]->SetWndRect(compact ? m_compactFields[i] : m_fullFields[i]);
+		if (UIDetailsWnd)
+		{
+			Frect area = m_fullDetails;
+			if (compact) area.y1 -= m_fullHeader->GetHeight() - m_compactHeader->GetHeight();
+			UIDetailsWnd->SetWndRect(area);
+			UIDetailsWnd->ForceUpdate();
+		}
+	}
+	if (model)
+	{
+		auto* bones = model->dcast_PKinematics();
+		bones->CalculateBones_Invalidate();
+		bones->CalculateBones(true);
+	}
+}
+
 void CUIPdaContactsWnd::UpdateContactDistance()
 {
+	if (Device.dwTimeGlobal < m_nextDistance) return;
+	m_nextDistance = Device.dwTimeGlobal + 250;
 	if (m_chatActive || !m_detailsDistanceText || m_detailsDistanceContact == u16(-1))
 	{
 		return;
 	}
 
-	xr_string text = xr_string(TranslateOrSelf("pda_contacts_info_distance").c_str()) + ": ";
+	xr_string text = m_card ? xr_string() : xr_string(TranslateOrSelf("pda_contacts_info_distance").c_str()) + ": ";
 	CObject* object = Level().Objects.net_Find(m_detailsDistanceContact);
 	CEntityAlive* entity = object ? object->cast_entity_alive() : nullptr;
 	if (entity)
@@ -509,6 +699,11 @@ void CUIPdaContactsWnd::UpdateInfo()
 		button->Enable(false);
 	}
 
+	if (m_restoreContact == u16(-1) && !m_restoreMessage)
+	{
+		m_restoreContact = m_selectedContact;
+		m_restoreMessage = m_selectedMessage;
+	}
 	RemoveAll();
 
 	if (m_hint_wnd)
@@ -526,6 +721,11 @@ void CUIPdaContactsWnd::UpdateInfo()
 
 	UpdateDateButton();
 
+	if (m_noSelection)
+	{
+		m_noSelection->Show(!hasItems && m_section != eContactsFeed);
+		UIContactsHeader->GetTitleStatic()->SetTextST(m_section == eContactsFeed ? "pda_contacts_tab_general" : "pda_tab_contacts");
+	}
 	if (m_emptyText)
 	{
 		m_emptyText->Show(!hasItems);
@@ -563,6 +763,15 @@ void CUIPdaContactsWnd::ApplySectionLayout()
 	}
 
 	const bool wide = (!m_chatActive && m_section == eContactsFeed);
+	const bool split = wide && m_dialogCheck && m_dialogCheck->GetCheck();
+	if (m_dialogCheck)
+	{
+		m_dialogCheck->Show(wide);
+		m_dialogLabel->Show(wide);
+		m_dialogList->Show(split);
+		m_dialogDivider->Show(split);
+		m_dialogEmpty->Show(false);
+	}
 	if (wide)
 	{
 		const float rightEdge = UIRightFrame->GetWndPos().x + UIRightFrame->GetWidth();
@@ -571,17 +780,14 @@ void CUIPdaContactsWnd::ApplySectionLayout()
 		UIFrameContacts->SetWndRect(frameRect);
 
 		Frect listRect = m_listDefaultRect;
-		listRect.x2 = listRect.x1 + (frameRect.x2 - frameRect.x1) - 6.0f;
-		if (m_actionButton)
-		{
-			listRect.y2 = listRect.y1 + (m_listDefaultRect.y2 - m_listDefaultRect.y1) - m_actionButton->GetHeight() - 10.0f;
-		}
+		listRect.x2 = split ? m_dialogDivider->GetWndPos().x - 8.f : frameRect.width() - 9.f;
 		UIListWnd->SetWndRect(listRect);
+		UIListWnd->InitScrollView();
 
 		if (m_emptyText)
 		{
 			Frect emptyRect = m_emptyTextDefaultRect;
-			emptyRect.x2 = emptyRect.x1 + (frameRect.x2 - frameRect.x1) - 20.0f;
+			emptyRect.x2 = listRect.x2;
 			m_emptyText->SetWndRect(emptyRect);
 		}
 
@@ -601,7 +807,7 @@ void CUIPdaContactsWnd::ApplySectionLayout()
 			}
 			m_actionButton->SetWndSize(m_actionButtonDefaultSize);
 			m_actionButton->SetWndPos(Fvector2().set(
-				(frameRect.x2 - frameRect.x1) - m_actionButton->GetWidth() - 16.0f,
+				listRect.x2 - m_actionButton->GetWidth() - 6.f,
 				(frameRect.y2 - frameRect.y1) - m_actionButton->GetHeight() - 6.0f));
 		}
 
@@ -618,6 +824,7 @@ void CUIPdaContactsWnd::ApplySectionLayout()
 
 	UIFrameContacts->SetWndRect(m_leftFrameDefaultRect);
 	UIListWnd->SetWndRect(m_listDefaultRect);
+	UIListWnd->InitScrollView();
 	if (m_dateButton)
 	{
 		m_dateButton->Show(false);
@@ -671,6 +878,14 @@ void CUIPdaContactsWnd::FillNearbySection(bool& hasItems)
 	}
 
 	pPda->ActivePDAContacts(m_pda_list);
+	const Fvector origin = Actor()->Position();
+	std::stable_sort(m_pda_list.begin(), m_pda_list.end(), [origin](CInventoryOwner* a, CInventoryOwner* b)
+	{
+		auto* lhs = a->cast_game_object();
+		auto* rhs = b->cast_game_object();
+		if (!lhs || !rhs) return lhs != nullptr;
+		return origin.distance_to_sqr(lhs->Position()) < origin.distance_to_sqr(rhs->Position());
+	});
 	for (CInventoryOwner* owner : m_pda_list)
 	{
 		AddContact(owner);
@@ -736,6 +951,14 @@ void CUIPdaContactsWnd::FillMessageSection(u8 channel, bool& hasItems)
 	}
 }
 
+// AddAnswer wraps spoken lines. Iconed rewards and radio messages may also use eTalk.
+static bool IsNetworkDialogue(const GAME_NEWS_DATA& event)
+{
+	constexpr char prefix[] = "%c[250,255,232,208]#";
+	return event.m_type == GAME_NEWS_DATA::eTalk && event.news_text.size() &&
+		strncmp(event.news_text.c_str(), prefix, sizeof(prefix) - 1) == 0;
+}
+
 void CUIPdaContactsWnd::FillFeedSection(bool& hasItems)
 {
 	PdaContactsData* data = PdaContacts::GetData();
@@ -750,6 +973,182 @@ void CUIPdaContactsWnd::FillFeedSection(bool& hasItems)
 		m_feedDay = today;
 	}
 
+	if (m_dialogList)
+	{
+		// Merge dated game events with the PDA without writing new save records.
+		struct Entry
+		{
+			ALife::_TIME_ID time;
+			shared_str author, text, icon;
+			u32 id;
+			const GAME_NEWS_DATA* news;
+			bool matched = false;
+		};
+		xr_vector<Entry> rows;
+		const bool split = m_dialogList->IsShown();
+		const int scroll = m_dialogList->GetCurrentScrollPos();
+		const bool reading = split && m_displayedDialogDay == m_feedDay && m_dialogList->GetSize() &&
+			scroll < m_dialogList->GetMaxScrollPos() - 1;
+		m_displayedDialogDay = m_feedDay;
+		m_dialogList->Clear();
+
+		auto makeCell = [&](const Entry& row, bool talk, float width)
+		{
+			auto* item = new CUIPdaFeedItem(talk ? nullptr : this, row.id);
+
+			auto* icon = UIHelper::CreateStatic(*_layoutXml, "network_icon", item);
+			if (!row.icon.size() || !icon->InitTexture(row.icon.c_str(), false))
+				icon->InitTexture("ui_inGame2_kompas");
+			if (row.news && row.news->tex_rect.width() > 0 && row.news->tex_rect.height() > 0)
+				icon->SetTextureRect(row.news->tex_rect);
+			const auto rect = icon->GetTextureRect();
+			const float box = icon->GetWidth();
+			if (rect.height() > 0 && rect.width() > 0)
+			{
+				const float scale = std::min(box / (rect.width() * UI().get_current_kx()), icon->GetHeight() / rect.height());
+				const float w = rect.width() * UI().get_current_kx() * scale;
+				const float h = rect.height() * scale;
+				icon->SetWndPos(Fvector2().set((box - w) * .5f, 5.f + (icon->GetHeight() - h) * .5f));
+				icon->SetWndSize(Fvector2().set(w, h));
+			}
+			icon->SetStretchTexture(true);
+			auto* stamp = item->m_time = UIHelper::CreateStatic(*_layoutXml, "feed_item:time", item);
+			auto* title = item->m_author = UIHelper::CreateStatic(*_layoutXml, "feed_item:author", item);
+			auto* body = item->m_text = UIHelper::CreateStatic(*_layoutXml, "feed_item:text", item);
+			const float x = box + 10.f;
+			stamp->SetWndPos(Fvector2().set(width - 49.f, 4.f));
+			stamp->SetWidth(46.f);
+			stamp->SetTextAlignment(CGameFont::alRight);
+			stamp->SetText(InventoryUtilities::GetTimeAsString(row.time, InventoryUtilities::etpTimeToMinutes).c_str());
+			title->SetWndPos(Fvector2().set(x, 4.f));
+			title->SetWidth(width - x - 55.f);
+			title->SetTextComplexMode(true);
+			title->SetTextColor(talk ? color_rgba(212,192,155,255) : color_rgba(235,178,88,255));
+			title->SetText(row.author.c_str());
+			title->AdjustHeightToText();
+			body->SetWndPos(Fvector2().set(x, std::max(23.f, 6.f + title->GetHeight())));
+			body->SetWidth(width - x - 4.f);
+			body->SetTextComplexMode(true);
+			body->SetText(row.text.size() ? row.text.c_str() : "");
+			body->AdjustHeightToText();
+			const float height = std::max(56.f, body->GetWndPos().y + body->GetHeight() + 10.f);
+			item->SetWndSize(Fvector2().set(width, height));
+			auto* line = UIHelper::CreateStatic(*_layoutXml, "network_line", item);
+			line->SetWndPos(Fvector2().set(0.f, height - 2.f));
+			line->SetWidth(width);
+			return item;
+		};
+
+		if (g_actor)
+		{
+			const auto& history = g_actor->game_news_registry->registry().objects();
+			m_newsCount = history.size();
+			for (auto it = history.begin(); it != history.end(); ++it)
+			{
+				if (PdaDayOf(it->receive_time) != m_feedDay) continue;
+				const bool talk = IsNetworkDialogue(*it);
+				if (talk && !split) continue;
+				shared_str caption = it->news_caption.size() && strstr(it->news_caption.c_str(), ":lname_")
+					? shared_str(TranslateName(it->news_caption.c_str()).c_str())
+					: g_pStringTable->ParseStringFromScript(it->news_caption);
+				shared_str body = g_pStringTable->ParseStringFromScript(it->news_text);
+				if (!caption.size() && !body.size()) continue;
+				if (!caption.size()) caption = PdaContacts::GetSystemName();
+				Entry entry{it->receive_time, caption, body, it->texture_name, 0, &*it};
+				if (talk) m_dialogList->AddWindow(makeCell(entry, true, m_dialogList->GetDesiredChildWidth() - 9.f), true);
+				else rows.push_back(entry);
+			}
+		}
+		if (split)
+		{
+			m_dialogEmpty->Show(!m_dialogList->GetSize());
+			m_dialogList->ScrollToEnd();
+			if (reading) m_dialogList->SetScrollPos(scroll);
+		}
+		std::reverse(rows.begin(), rows.end());
+		const size_t events = rows.size();
+		const u8 systemChannel = static_cast<u8>(EPdaContactChannel::System);
+		const u8 generalChannel = static_cast<u8>(EPdaContactChannel::General);
+		const u8 systemAuthor = static_cast<u8>(EPdaContactAuthor::System);
+		for (auto it = data->Messages.rbegin(); it != data->Messages.rend(); ++it)
+		{
+			if ((it->Channel != systemChannel && it->Channel != generalChannel) || PdaDayOf(it->Time) != m_feedDay)
+				continue;
+			shared_str author, icon;
+			if (it->Author == systemAuthor)
+			{
+				if (it->Channel == generalChannel && std::any_of(data->Messages.begin(), data->Messages.end(),
+					[&](const PdaContactMessage& other) { return other.Channel == systemChannel &&
+						other.Author == systemAuthor && other.Time == it->Time && other.Text == it->Text; }))
+					continue;
+				// Match one mirrored notification per event, preserving repeated rewards.
+				bool duplicate = false;
+				for (size_t i = 0; i < events; ++i)
+				{
+					auto& event = rows[i];
+					if (event.time + 1000 < it->Time) break;
+					if (event.matched || it->Time + 60000 < event.time) continue;
+					xr_string key = event.author.c_str();
+					if (event.text.size()) { key += ": "; key += event.text.c_str(); }
+					if (key == it->Text.c_str() || key == xr_string(it->Text.c_str()) + "." ||
+						(event.news->news_text.size() && xr_string(event.author.c_str()) + ": " + event.news->news_text.c_str() == it->Text.c_str()) ||
+						(event.news->news_caption == "st_tip" && event.text == it->Text))
+					{
+						event.matched = duplicate = true;
+						break;
+					}
+				}
+				if (duplicate) continue;
+				author = PdaContacts::GetSystemName();
+				icon = "ui_inGame2_kompas";
+			}
+			else if (it->Author == static_cast<u8>(EPdaContactAuthor::Actor))
+			{
+				author = g_pStringTable->translate("pda_contacts_you_name");
+				icon = g_actor->CharacterInfo().IconName();
+			}
+			else
+			{
+				author = PdaContacts::GetDisplayName(it->ContactId);
+				if (auto* trader = ch_info_get_from_id(it->ContactId))
+				{
+					CCharacterInfo info;
+					info.Init(trader);
+					icon = info.IconName();
+				}
+			}
+			rows.push_back({it->Time, author, it->Text, icon, it->Id, nullptr});
+		}
+		std::stable_sort(rows.begin(), rows.end(), [](const Entry& a, const Entry& b) { return a.time > b.time; });
+		const float width = UIListWnd->GetDesiredChildWidth() - 9.f;
+		constexpr float gap = 16.f;
+		const float cellWidth = (width - gap) * .5f;
+		for (size_t i = 0; i < rows.size(); )
+		{
+			if (split || m_chatActive)
+			{
+				UIListWnd->AddWindow(makeCell(rows[i++], false, width), true);
+				continue;
+			}
+
+			// A pair is a single scroll item. Keep the two message targets independent.
+			auto* pair = new CUIPdaFeedItem(this, rows[i].id);
+			float height = 0.f;
+			for (int col = 0; col < 2 && i < rows.size(); ++col, ++i)
+			{
+				auto* cell = makeCell(rows[i], false, cellWidth);
+				cell->SetAutoDelete(true);
+				pair->AttachChild(cell);
+				pair->m_cells[col] = cell;
+				cell->SetWndPos(Fvector2().set(col * (cellWidth + gap), 0.f));
+				height = std::max(height, cell->GetHeight());
+			}
+			pair->SetWndSize(Fvector2().set(width, height));
+			UIListWnd->AddWindow(pair, true);
+		}
+		hasItems = !rows.empty();
+		return;
+	}
 	const u8 systemChannel = static_cast<u8>(EPdaContactChannel::System);
 	const u8 generalChannel = static_cast<u8>(EPdaContactChannel::General);
 	const u8 systemAuthor = static_cast<u8>(EPdaContactAuthor::System);
@@ -802,6 +1201,12 @@ void CUIPdaContactsWnd::SelectRestoredOrFirstItem()
 		{
 			CUIWindow* window = UIListWnd->GetItem(i);
 			CUIPdaFeedItem* feedItem = smart_cast<CUIPdaFeedItem*>(window);
+			if (feedItem && feedItem->m_cells[0])
+			{
+				for (auto* cell : feedItem->m_cells)
+					if (cell && cell->m_message_id == m_restoreMessage)
+						feedItem->m_message_id = m_restoreMessage;
+			}
 			if (feedItem && feedItem->m_message_id == m_restoreMessage)
 			{
 				restored = window;
@@ -875,6 +1280,13 @@ void CUIPdaContactsWnd::OnDateClicked()
 	const u8 generalChannel = static_cast<u8>(EPdaContactChannel::General);
 	xr_vector<u32> days;
 	days.push_back(today);
+	if (g_actor && m_dialogList)
+		for (const auto& event : g_actor->game_news_registry->registry().objects())
+		{
+			if (!m_dialogCheck->GetCheck() && IsNetworkDialogue(event)) continue;
+			const u32 day = PdaDayOf(event.receive_time);
+			if (day <= today && std::find(days.begin(), days.end(), day) == days.end()) days.push_back(day);
+		}
 
 	for (const PdaContactMessage& message : data->Messages)
 	{
@@ -1129,6 +1541,20 @@ void CUIPdaContactsWnd::UpdateActionButton()
 		}
 	}
 
+	if (m_generalWide && m_section == eContactsFeed && UIListWnd)
+	{
+		const float bottom = textId ? m_actionButton->GetWndPos().y - 4.f : m_listDefaultRect.y2;
+		const float height = bottom - UIListWnd->GetWndPos().y;
+		if (height > 0.f && !fsimilar(height, UIListWnd->GetHeight()))
+		{
+			const int pos = UIListWnd->GetCurrentScrollPos();
+			UIListWnd->SetHeight(height);
+			UIListWnd->InitScrollView();
+			UIListWnd->ForceUpdate();
+			UIListWnd->SetScrollPos(pos);
+		}
+	}
+
 	if (textId)
 	{
 		m_actionButton->SetTextST(textId);
@@ -1205,6 +1631,8 @@ void CUIPdaContactsWnd::StartChat(u16 npcId)
 
 	const bool wasWide = m_generalWide;
 	m_chatActive = true;
+	if (m_card) m_card->Show(false);
+	if (m_noSelection) m_noSelection->Show(false);
 	m_chatContact = npcId;
 	PdaContacts::MarkDirectRead(npcId);
 	ApplySectionLayout();
@@ -1594,6 +2022,7 @@ void CUIPdaContactItem::SetSelected	(bool b)
 {
 	CUISelectable::SetSelected(b);
 
+	if (m_frame_selected) m_frame_selected->Show(b);
 	if (!b || !m_cw->UIDetailsWnd)
 	{
 		return;
@@ -1619,6 +2048,16 @@ void CUIPdaContactItem::SetSelected	(bool b)
 		return pSt;
 	};
 
+	auto* player = ch_info_get_from_id(Actor()->ID());
+	const auto attitude = player ? TranslateOrSelf(InventoryUtilities::GetGoodwillAsText(RELATION_REGISTRY().GetAttitude(T, player))) : shared_str("-");
+	if (m_cw->ShowDossier(npcId, T->m_character_name.c_str(), chInfo.IconName().c_str(),
+		TranslateOrSelf(chInfo.Community().id().c_str()).c_str(), TranslateOrSelf(InventoryUtilities::GetRankAsText(chInfo.Rank().value())).c_str(),
+		TranslateOrSelf(InventoryUtilities::GetReputationAsText(chInfo.Reputation().value())).c_str(), attitude.c_str()))
+	{
+		const auto biography = TranslateOrSelf(chInfo.Bio());
+		if (biography.size()) addLine(biography.c_str());
+		return;
+	}
 	addLine(xr_string(TranslateOrSelf("pda_contacts_info_name").c_str()) + ": " + T->m_character_name.c_str());
 	addLine(xr_string(TranslateOrSelf("pda_contacts_info_faction").c_str()) + ": " + TranslateOrSelf(chInfo.Community().id().c_str()).c_str());
 	addLine(xr_string(TranslateOrSelf("pda_contacts_info_rank").c_str()) + ": " + TranslateOrSelf(InventoryUtilities::GetRankAsText(chInfo.Rank().value())).c_str());
@@ -1760,6 +2199,13 @@ bool CUIPdaFeedItem::OnMouseDown(int mouse_btn)
 		return false;
 	}
 
+	if (m_cells[0])
+	{
+		auto* cell = cursor_pos.x < GetWidth() * .5f ? m_cells[0] : m_cells[1];
+		if (!cell || !cell->GetWndRect().in(cursor_pos))
+			return true;
+		m_message_id = cell->m_message_id;
+	}
 	m_cw->UIListWnd->SetSelected(this);
 	return true;
 }

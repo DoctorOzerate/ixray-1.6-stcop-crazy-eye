@@ -6,6 +6,7 @@
 class CUIFrameWindow;
 class CUIFrameLineWnd;
 class CUIStatic;
+class CUI3dStatic;
 class CUIAnimatedStatic;
 class CUIScrollView;
 class CInventoryOwner;
@@ -32,8 +33,29 @@ private:
 	EContactSection		m_section = eContactsKnown;
 	CUITabControl*		m_sectionTabs = nullptr;
 	CUIStatic*			m_emptyText = nullptr;
+	CUIWindow* m_card = nullptr;
+	CUIWindow* m_fullHeader = nullptr;
+	CUIWindow* m_compactHeader = nullptr;
+	Frect m_fullFields[5]{};
+	Frect m_compactFields[5]{};
+	Frect m_fullDetails{};
+	CUI3dStatic* m_portrait = nullptr;
+	CUIStatic* m_photo = nullptr;
+	CUIStatic* m_fields[5]{};
+	CUIStatic* m_noSelection = nullptr;
+	u16 m_modelId = u16(-1);
+	Fmatrix m_headFacing;
+	u32 m_nextDistance = 0;
+	void UpdatePortrait();
 	CUI3tButton*		m_actionButton = nullptr;
 	CUI3tButton*		m_dateButton = nullptr;
+	class CUICheckButton* m_dialogCheck = nullptr;
+	CUIStatic* m_dialogLabel = nullptr;
+	CUIStatic* m_dialogEmpty = nullptr;
+	CUIStatic* m_dialogDivider = nullptr;
+	CUIScrollView* m_dialogList = nullptr;
+	size_t m_newsCount = 0;
+	u32 m_displayedDialogDay = 0;
 	CUI3tButton*		m_chatBackButton = nullptr;
 	CUIStatic*			m_chatHeader = nullptr;
 	CUIScrollView*		m_chatLog = nullptr;
@@ -80,7 +102,9 @@ public:
 	void 						Reload					();
 	void 						UpdateInfo				();
 
-	void						OnContactSelected		(u16 npcId);
+	void						OnContactSelected(u16 npcId);
+	bool ShowDossier(u16 id, const char* name, const char* icon, const char* faction, const char* rank, const char* reputation, const char* attitude);
+	CUITabControl* Sections() { return m_sectionTabs; }
 	void						OnMessageSelected		(u32 messageId);
 	void						ResetContactDistance	();
 	void						SetContactDistanceText	(u16 npcId, CUIStatic* control);
@@ -148,6 +172,7 @@ class CUIPdaFeedItem : public CUIWindow, public CUISelectable
 public:
 	CUIPdaContactsWnd*			m_cw = nullptr;
 	u32							m_message_id = 0;
+	CUIPdaFeedItem* m_cells[2]{};
 	CUIStatic*					m_time = nullptr;
 	CUIStatic*					m_author = nullptr;
 	CUIStatic*					m_text = nullptr;

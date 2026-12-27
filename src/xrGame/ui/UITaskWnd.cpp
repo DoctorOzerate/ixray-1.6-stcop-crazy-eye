@@ -31,7 +31,7 @@ CUITaskWnd::CUITaskWnd()
 	m_center_background(nullptr), m_right_bottom_background(nullptr),
 	m_task_split(nullptr), m_pMapWnd(nullptr),
 	m_pStoryLineTaskItem(nullptr), m_pSecondaryTaskItem(nullptr),
-	m_BtnTaskListWnd(nullptr), m_second_task_index(nullptr),
+	m_BtnTaskListWnd(nullptr),
 	m_devider(nullptr), m_actual_frame(0),
 	m_btn_focus(nullptr), m_btn_focus2(nullptr),
 	m_bTreasuresEnabled(false), m_bQuestNpcsEnabled(false),
@@ -167,9 +167,6 @@ void CUITaskWnd::Init()
 		m_BtnTaskListWnd = UIHelper::Create3tButton(xml, "btn_second_task", this);
 		AddCallback(m_BtnTaskListWnd, BUTTON_CLICKED, CUIWndCallback::void_function(this, &CUITaskWnd::OnShowTaskListWnd));
 	}
-
-	if (xml.NavigateToNode("second_task_index"))
-		m_second_task_index = UIHelper::CreateStatic(xml, "second_task_index", this);
 
 	m_task_wnd					= new UITaskListWnd(); 
 	m_task_wnd->SetAutoDelete	(true);
@@ -370,55 +367,6 @@ void CUITaskWnd::ReloadTaskInfo()
 			m_task_wnd->UpdateList();
 	}
 
-	if (!m_second_task_index)
-		return;
-
-	const bool legacyTaskCounter = (!m_btnScopeStory || m_taskScopeMode == ETaskScopeMode::Story);
-	if (!legacyTaskCounter)
-	{
-		m_second_task_index->SetVisible(false);
-		m_second_task_index->TextItemControl()->SetText("");
-		return;
-	}
-
-	if (primaryTask && !secondaryTask)
-	{
-		const auto task_count = Level().GameTaskManager()->GetTaskCount(eTaskStateInProgress, eTaskTypeStoryline);
-		if (task_count)
-		{
-			const auto task_index = Level().GameTaskManager()->GetTaskIndex(primaryTask, eTaskStateInProgress, eTaskTypeStoryline);
-			string32 buf;
-			xr_sprintf(buf, sizeof(buf), "%d / %d", task_index, task_count);
-
-			m_second_task_index->SetVisible(true);
-			m_second_task_index->TextItemControl()->SetText(buf);
-		}
-		else
-		{
-			m_second_task_index->SetVisible(false);
-			m_second_task_index->TextItemControl()->SetText("");
-		}
-	}
-
-	if (secondaryTask)
-	{
-		const auto task2_count = Level().GameTaskManager()->GetTaskCount(eTaskStateInProgress, eTaskTypeAdditional);
-
-		if (task2_count)
-		{
-			const auto task2_index = Level().GameTaskManager()->GetTaskIndex(secondaryTask, eTaskStateInProgress, eTaskTypeAdditional);
-			string32 buf;
-			xr_sprintf(buf, sizeof(buf), "%d / %d", task2_index, task2_count);
-
-			m_second_task_index->SetVisible(true);
-			m_second_task_index->TextItemControl()->SetText(buf);
-		}
-		else
-		{
-			m_second_task_index->SetVisible(false);
-			m_second_task_index->TextItemControl()->SetText("");
-		}
-	}
 }
 void CUITaskWnd::Show(bool status)
 {

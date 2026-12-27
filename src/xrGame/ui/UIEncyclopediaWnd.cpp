@@ -74,6 +74,7 @@ namespace
 
 	const char* const kUnlockedPrefix = "koster_enc_u_";
 	const char* const kDiscoveredPrefix = "koster_enc_d_";
+	const char* const kMuteInfo = "koster_enc_mute_news";
 	const char* const kImageBelowInfo = "koster_enc_img_below";
 
 	std::string TrimCopy(const std::string& src)
@@ -486,6 +487,19 @@ void CUIEncyclopediaWnd::Init(CUIPdaWnd* pda)
 	m_controls_ready = true;
 }
 
+static void FitEncyclopediaRow(CUIListBoxItem* item, CUIListBox* list)
+{
+	auto* label = item->GetTextItem();
+	const float width = std::max(1.f, list->GetWidth() - 24.f);
+	item->SetWidth(width);
+	label->SetWidth(width);
+	label->SetTextComplexMode(true);
+	label->AdjustHeightToText();
+	const float height = std::max(item->GetHeight(), label->GetHeight() + 6.f);
+	label->SetHeight(height);
+	item->SetHeight(height);
+}
+
 void CUIEncyclopediaWnd::InitControls()
 {
 	SetWndRect(Frect().set(0.0f, 0.0f, 1024.0f, 768.0f));
@@ -532,6 +546,15 @@ void CUIEncyclopediaWnd::InitControls()
 	CUIXmlInit::InitCheck(uiXml, "image_checkbox", 0, m_image_checkbox);
 	m_image_checkbox->SetAutoDelete(true);
 	AttachChild(m_image_checkbox);
+
+	if (uiXml.NavigateToNode("messages_checkbox", 0))
+	{
+		m_messages = new CUICheckButton();
+		CUIXmlInit::InitCheck(uiXml, "messages_checkbox", 0, m_messages);
+		m_messages->SetAutoDelete(true);
+		AttachChild(m_messages);
+		m_messages->SetMessageTarget(this);
+	}
 
 	m_article_list = new CUIListBox();
 	CUIXmlInit::InitListBox(uiXml, "article_list", 0, m_article_list);
@@ -600,6 +623,7 @@ void CUIEncyclopediaWnd::InitCallbacks()
 
 void CUIEncyclopediaWnd::SyncImageCheckbox()
 {
+	if (m_messages) m_messages->SetCheck(!HasKnownInfo(kMuteInfo));
 	if (m_image_checkbox) m_image_checkbox->SetCheck(IsImageAboveText());
 }
 
@@ -663,6 +687,12 @@ void CUIEncyclopediaWnd::SendMessage(CUIWindow* pWnd, s16 msg, void* pData)
 		if (pWnd == m_code_button)
 		{
 			TryCode();
+			return;
+		}
+		if (m_messages && pWnd == m_messages)
+		{
+			if (m_messages->GetCheck()) RemoveKnownInfo(kMuteInfo);
+			else AddKnownInfo(kMuteInfo);
 			return;
 		}
 		if (pWnd == m_image_checkbox)
@@ -767,6 +797,7 @@ void CUIEncyclopediaWnd::FlushNotices()
 	if (g_pending_notices.empty()) return;
 	std::vector<SEncyclopediaNotice> batch;
 	batch.swap(g_pending_notices);
+	if (HasKnownInfo(kMuteInfo)) return;
 
 	CScriptEngine& se = ai().script_engine();
 	luabind::functor<void> fn;
@@ -818,6 +849,7 @@ void CUIEncyclopediaWnd::SelectCategoryBySection(const std::string& section, con
 			title += TranslateText("pda_encyclopedia_encrypted_mark");
 		}
 		CUIListBoxItem* item = m_article_list->AddTextItem(title.c_str());
+		FitEncyclopediaRow(item, m_article_list);
 		item->SetTAG((u32)i);
 		if (locked) item->SetTextColor(color_rgba(165, 140, 105, 255));
 		visible.push_back(sec);
@@ -917,6 +949,7 @@ void CUIEncyclopediaWnd::RefreshAll(const std::string& wanted_category, const st
 			if (IsVisibleArticle(sec)) ++visible;
 		if (visible <= 0) continue;
 		CUIListBoxItem* item = m_category_list->AddTextItem(TranslateText(g_catalog[i].section).c_str());
+		FitEncyclopediaRow(item, m_category_list);
 		item->SetTAG((u32)i);
 		if (first_visible < 0) first_visible = i;
 	}
@@ -1015,13 +1048,21 @@ void CUIEncyclopediaWnd::ShowArticle(const std::string& section)
 	// CUIScrollView::RecalcSize() ставит контейнеру x = m_rightIndent (0), поэтому центрируем
 	// саму картинку внутри контейнера — её позицию scroll не пересчитывает.
 	float image_display_width = image_width * x_coefficient;
-	float scroll_width = m_scroll->GetWidth();
+	const float scroll_width = std::max(1.f, m_scroll->GetWidth() - 20.f);
+	m_information->SetWidth(scroll_width);
+	m_information2->SetWidth(scroll_width);
+	if (image_display_width > 0.f && image_height > 0.f)
+	{
+		const float fit = std::min(1.f, std::min(scroll_width / image_display_width, m_scroll->GetHeight() * 0.55f / image_height));
+		image_display_width *= fit;
+		image_height *= fit;
+	}
 	float image_x = 0.0f;
 	if (scroll_width > image_display_width)
 		image_x = (scroll_width - image_display_width) * 0.5f;
 	m_image->SetWndPos(Fvector2().set(image_x, m_image->GetWndPos().y));
 	m_image_container->SetWndPos(Fvector2().set(0.0f, 0.0f));
-	m_image_container->SetWndSize(Fvector2().set(image_width, image_height + image_offset));
+	m_image_container->SetWndSize(Fvector2().set(scroll_width, image_height + image_offset));
 	m_image->SetWndSize(Fvector2().set(image_display_width, image_height));
 	m_image->SetStretchTexture(true);
 	m_image->InitTexture((section + "_image").c_str(), false);

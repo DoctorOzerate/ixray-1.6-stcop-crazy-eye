@@ -314,6 +314,7 @@ void CUIPdaWnd::Init()
 	tabControlParent->AttachChild	(UITabControl);
 	CUIXmlInit::InitTabControl		(uiXml, "tab", 0, UITabControl);
 	UITabControl->SetMessageTarget	(this);
+	m_adaptiveTabs = uiXml.ReadAttribInt("tab", 0, "adaptive", 0) != 0;
 	InitTabLayoutMetrics();
 
 	for (u32 i = 0; i < UITabControl->GetTabsCount(); i++)
@@ -425,7 +426,15 @@ void CUIPdaWnd::Init()
 	UpdateFactionWarTabVisibility();
 
 	const static bool shouldRearrangeButtons = EngineExternal()[EEngineExternalUI::PdaRearrangeTabButtons];
-	if (shouldRearrangeButtons)
+	if (m_adaptiveTabs)
+	{
+		float offset = 2.f;
+		UI().ClientToScreenScaledHeight(offset);
+		auto pos = UITabControl->GetWndPos();
+		pos.y += offset;
+		UITabControl->SetWndPos(pos);
+	}
+	if (shouldRearrangeButtons && !m_adaptiveTabs)
 	{
 		if (m_updatedSectionImage && m_oldSectionImage)
 		{
@@ -840,6 +849,28 @@ void CUIPdaWnd::SetActiveCaption()
 	}
 }
 
+static void StepPdaTab(CUITabControl* tabs, int direction, bool wrap)
+{
+	const int count = int(tabs->GetTabsCount());
+	int index = tabs->GetActiveIndex();
+	if (index < 0 && direction < 0) index = count;
+	for (int n = 0; n < count; ++n)
+	{
+		index += direction;
+		if (index < 0 || index >= count)
+		{
+			if (!wrap) return;
+			index = direction > 0 ? 0 : count - 1;
+		}
+		auto* button = tabs->GetButtonByIndex(index);
+		if (button && button->IsShown() && button->IsEnabled())
+		{
+			tabs->SetActiveTabByIndex(index);
+			return;
+		}
+	}
+}
+
 void CUIPdaWnd::UpdateEncyclopediaTabVisibility()
 {
 	if (!UITabControl) return;
@@ -864,6 +895,7 @@ void CUIPdaWnd::UpdateEncyclopediaTabVisibility()
 	{
 		enc_btn->Enable(false);
 		enc_btn->Show(false);
+		if (m_pActiveDialog && m_pActiveDialog == pUIEncyclopediaWnd) StepPdaTab(UITabControl, 1, true);
 	}
 	RearrangeVisibleTabs();
 }
@@ -965,6 +997,52 @@ void CUIPdaWnd::RearrangeVisibleTabs()
 	for (CUITabButton* b : *vec)
 		if (b && b->IsShown()) visible.push_back(b);
 	if (visible.empty()) return;
+
+	if (m_adaptiveTabs)
+	{
+		// Reserve room for each localized caption, then share the remaining padding.
+		const float count = float(visible.size());
+		const float pixel = 1.f / std::max(0.001f, UI().ClientToScreenScaledX(1.f));
+		// The HD atlas includes 38-40 transparent texels across adjacent sloped ends.
+		const float gap = -36.f * pixel;
+		const auto snap = [pixel](float v) { return floorf(v / pixel + 0.5f) * pixel; };
+		const float available = UITabControl->GetWidth() - gap * (count - 1.f);
+		if (available <= 0.f) return;
+		float total = 0.f;
+		xr_vector<float> widths;
+		for (auto* button : visible)
+		{
+			float text = button->GetFont()->SizeOf_(button->GetText());
+			UI().ClientToScreenScaledWidth(text);
+			const float width = std::max(64.f, text + 24.f + 36.f * pixel);
+			widths.push_back(width);
+			total += width;
+		}
+		const float scale = std::min(1.f, available / total);
+		const float extra = std::min(64.f, std::max(0.f, (available - total) / count));
+		float x = available - total * scale - count * extra;
+		// The first two auto lines flank the tabs. Keep the outer frame intact.
+		const float start = UITabControl->GetWndPos().x;
+		if (auto* left = UIMainPdaFrame->FindChild("auto_frameline_0"))
+			left->SetWidth(std::max(0.f, start + snap(x) - gap - left->GetWndPos().x));
+		if (auto* right = UIMainPdaFrame->FindChild("auto_frameline_1"))
+		{
+			const float end = right->GetWndPos().x + right->GetWidth();
+			const float origin = start + snap(UITabControl->GetWidth()) + gap;
+			right->SetWndPos(Fvector2().set(origin, right->GetWndPos().y));
+			right->SetWidth(std::max(0.f, end - origin));
+		}
+		for (size_t i = 0; i < visible.size(); ++i)
+		{
+			auto* button = visible[i];
+			const float left = snap(x);
+			x += widths[i] * scale + extra;
+			button->SetWndPos(Fvector2().set(left, button->GetWndPos().y));
+			button->SetWidth(snap(x) - left);
+			x += gap;
+		}
+		return;
+	}
 
 	// Original buttons overlap by ~14% of width (angled button texture).
 	// Stretch the visible buttons over the whole tab area.
@@ -1285,14 +1363,25 @@ bool CUIPdaWnd::OnKeyboardAction(int dik, EUIMessages keyboard_action)
 
 	if (WINDOW_KEY_PRESSED == keyboard_action)
 	{
+		if (auto* subTabs = (UIPdaContactsWnd && m_pActiveDialog == UIPdaContactsWnd) ? UIPdaContactsWnd->Sections() :
+			(pUIActorInfoWnd && m_pActiveDialog == pUIActorInfoWnd ? pUIActorInfoWnd->m_statTabs : nullptr))
+		{
+			const auto action = get_binded_action(dik, agUIGeneral);
+			if (action == kUI_TAB_SECONDARY_LEFT || action == kUI_TAB_SECONDARY_RIGHT)
+			{
+				StepPdaTab(subTabs, action == kUI_TAB_SECONDARY_LEFT ? -1 : 1, true);
+				m_uiSounds.Play(EPdaUiSound::Tab);
+				return true;
+			}
+		}
 		if (is_binded(kUI_TAB_LEFT, dik) && !any_binded_key_for_action_pressed_c(kUI_TAB_RIGHT))
 		{
-			UITabControl->PrevTab(true);
+			StepPdaTab(UITabControl, -1, true);
 			return true;
 		}
 		if (is_binded(kUI_TAB_RIGHT, dik) && !any_binded_key_for_action_pressed_c(kUI_TAB_LEFT))
 		{
-			UITabControl->NextTab(true);
+			StepPdaTab(UITabControl, 1, true);
 			return true;
 		}
 	}
@@ -1323,17 +1412,24 @@ bool CUIPdaWnd::OnGamepadKeyAction(int key, EUIMessages gamepad_action)
 			case kUI_TAB_LEFT:
 			{
 				ActionRepeaters()->SetActionStarted(this, kUI_TAB_LEFT);
-				UITabControl->PrevTab(true);
+				StepPdaTab(UITabControl, -1, true);
 				break;
 			}
 			case kUI_TAB_RIGHT:
 			{
 				ActionRepeaters()->SetActionStarted(this, kUI_TAB_RIGHT);
-				UITabControl->NextTab(true);
+				StepPdaTab(UITabControl, 1, true);
 				break;
 			}
 			case kUI_TAB_SECONDARY_LEFT:
 			{
+				if (auto* subTabs = (UIPdaContactsWnd && m_pActiveDialog == UIPdaContactsWnd) ? UIPdaContactsWnd->Sections() :
+			(pUIActorInfoWnd && m_pActiveDialog == pUIActorInfoWnd ? pUIActorInfoWnd->m_statTabs : nullptr))
+				{
+					StepPdaTab(subTabs, -1, true);
+					m_uiSounds.Play(EPdaUiSound::Tab);
+					return true;
+				}
 				if (m_pActiveDialog == pUIDiaryWnd)
 				{
 					m_uiSounds.Play(EPdaUiSound::Tab);
@@ -1344,6 +1440,13 @@ bool CUIPdaWnd::OnGamepadKeyAction(int key, EUIMessages gamepad_action)
 			}
 			case kUI_TAB_SECONDARY_RIGHT:
 			{
+				if (auto* subTabs = (UIPdaContactsWnd && m_pActiveDialog == UIPdaContactsWnd) ? UIPdaContactsWnd->Sections() :
+			(pUIActorInfoWnd && m_pActiveDialog == pUIActorInfoWnd ? pUIActorInfoWnd->m_statTabs : nullptr))
+				{
+					StepPdaTab(subTabs, 1, true);
+					m_uiSounds.Play(EPdaUiSound::Tab);
+					return true;
+				}
 				if (m_pActiveDialog == pUIDiaryWnd)
 				{
 					m_uiSounds.Play(EPdaUiSound::Tab);
@@ -1379,7 +1482,7 @@ bool CUIPdaWnd::OnGamepadKeyHold(int key)
 		{
 			if (ActionRepeaters()->CanRepeatActionNow(this, kUI_TAB_LEFT) && !any_binded_key_for_action_pressed_c(kUI_TAB_RIGHT))
 			{
-				UITabControl->PrevTab();
+				StepPdaTab(UITabControl, -1, false);
 				return true;
 			}
 			break;
@@ -1388,7 +1491,7 @@ bool CUIPdaWnd::OnGamepadKeyHold(int key)
 		{
 			if (ActionRepeaters()->CanRepeatActionNow(this, kUI_TAB_RIGHT) && !any_binded_key_for_action_pressed_c(kUI_TAB_LEFT))
 			{
-				UITabControl->NextTab();
+				StepPdaTab(UITabControl, 1, false);
 				return true;
 			}
 			break;

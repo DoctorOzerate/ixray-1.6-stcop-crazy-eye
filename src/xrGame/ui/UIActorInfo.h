@@ -22,6 +22,13 @@ public:
 	CUIGamepadLegend*		m_gamepad_legend = nullptr;
 	CUIActorPreviewWnd*		m_actorPreview = nullptr;
 	CUITabControl*			m_statTabs = nullptr;
+	CUIStatic* m_vitals[3]{};
+	CUIStatic* m_bars[3]{};
+	int m_percent[3]{-1, -1, -1};
+	void UpdateVitals();
+	CUIWindow* m_loadout = nullptr;
+	CUIStatic* m_gearNames[5]{};
+	CUIStatic* m_gearCondition[5]{};
 	shared_str				m_statTab = "combat";
 							CUIActorInfoWnd		();
 	virtual					~CUIActorInfoWnd	();

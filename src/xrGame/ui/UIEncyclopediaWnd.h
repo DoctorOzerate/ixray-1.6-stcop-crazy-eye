@@ -79,6 +79,7 @@ private:
 	CUI3tButton* m_code_button;
 	CUIStatic* m_code_error;
 	CUICheckButton* m_image_checkbox;
+	CUICheckButton* m_messages = nullptr;
 
 	std::string m_selected_category;
 	std::string m_selected_article;
