@@ -1252,6 +1252,16 @@ bool CUIXmlInit::InitFrameLine(CUIXml& xml_doc, const char* path, int index, CUI
 	xr_strconcat(buf,path,":texture");
 	shared_str base_name = xml_doc.Read(buf, index, nullptr);
 
+	if (!base_name.size() && xml_doc.ReadAttribInt(path,index,"texture_removed",0))
+    {
+        InitWindow(xml_doc,path,index,pWnd);
+        pWnd->RemoveTextureBinding();
+        pWnd->InitFrameLineWnd(pos,size,!vertical);
+        xr_strconcat(buf,path,":title");
+        if (xml_doc.NavigateToNode(buf,index)) InitStatic(xml_doc,buf,index,&pWnd->UITitleText);
+        return true;
+    }
+
 	if (!base_name.size())
 	{
 		R_ASSERT4(!fatal, "FrameLine texture missing", path, xml_doc.m_xml_file_name);

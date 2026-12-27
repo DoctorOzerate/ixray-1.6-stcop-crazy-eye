@@ -275,8 +275,16 @@ void CUIStatic::DrawTexturePass(u32 color, const Fvector2& extraOffset)
 	m_UIStaticItem.SetTextureColor(prevColor);
 }
 
+#include "../UIDebugger.h"
 void CUIStatic::DrawTexture()
 {
+#ifdef DEBUG_DRAW
+    if (UIDebugger::HideTexture(this))
+    {
+
+        return;
+    }
+#endif
 	if (!m_bTextureEnable || !GetShader() || !GetShader()->inited())
 		return;
 

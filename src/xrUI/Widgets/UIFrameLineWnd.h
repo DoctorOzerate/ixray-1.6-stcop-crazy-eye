@@ -31,7 +31,14 @@ public:
 			void SetHorizontal		(bool horiz)					{bHorizontal = horiz;}
 
 			void SetTextureVisible(bool value) { m_bTextureVisible = value; }
-			bool IsTextureVisible	() const						{return m_bTextureVisible;}
+			void RemoveTextureBinding()
+    {
+        m_bTextureVisible = false;
+        dbg_tex_name = nullptr;
+        m_shader->destroy();
+        for (auto& rect : m_tex_rect) rect.set(0,0,0,0);
+    }
+    bool IsTextureVisible	() const						{return m_bTextureVisible;}
 			void SetShader(ui_shader sh) { m_shader = sh; }
 			ui_shader& GetShader		()							{return m_shader;}
 			const shared_str& GetTextureName() const				{return dbg_tex_name;}

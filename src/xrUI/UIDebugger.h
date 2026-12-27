@@ -15,6 +15,8 @@ namespace UIDebugger
 	bool IsEnabled();
 
 	// Hooks filled by CUIWindow / CUIXmlInit: draw order and XML origin of widgets.
+	bool HideTexture(CUIWindow* window);
+	void OnWindowCreated(CUIWindow* Window);
 	void OnWindowDrawn(CUIWindow* Window);
 	void OnWindowDestroyed(CUIWindow* Window);
 	// XmlNodePath is an absolute structural path ("root[0]/static[2]") captured from the

@@ -164,8 +164,16 @@ bool CUIFrameWindow::InitTexture(const char* texture, bool fatal)
     return InitTextureEx(texture, "hud\\default", fatal);
 }
 
+#include "../UIDebugger.h"
 void CUIFrameWindow::Draw()
 {
+#ifdef DEBUG_DRAW
+    if (UIDebugger::HideTexture(this))
+    {
+        inherited::Draw();
+        return;
+    }
+#endif
 	if (m_bTextureVisible)
 		DrawElements	();
 

@@ -19,7 +19,14 @@ public:
 	virtual bool	InitTexture					(const char* texture, bool fatal = true);
 	virtual bool	InitTextureEx				(const char* texture, const char*  shader, bool fatal = true);
 	const shared_str& GetTextureName			() const			{return dbg_tex_name;}
-	bool			IsTextureVisible			() const			{return m_bTextureVisible;}
+	void RemoveTextureBinding()
+    {
+        m_bTextureVisible = false;
+        dbg_tex_name = nullptr;
+        m_shader->destroy();
+        for (auto& rect : m_tex_rect) rect.set(0,0,0,0);
+    }
+    bool IsTextureVisible			() const			{return m_bTextureVisible;}
 	ui_shader&		GetShader					()					{return m_shader;}
 	int				GetFramePartCount			() const			{return fmMax;}
 	const Frect&	GetFrameRect				(int Part) const

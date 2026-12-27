@@ -45,6 +45,17 @@ private:
 	void GetSvgRasterWidgetSize(float& Width, float& Height);
 	void UpdateSvgRaster();
 public:
+    void RemoveTextureBinding()
+    {
+        _svgBinding.Reset();
+        SvgRasterFile = nullptr;
+        GetShader()->destroy();
+        m_UIStaticItem.TextureRect.set(0,0,0,0);
+        m_UIStaticItem.ResetOriginalRect();
+#ifdef DEBUG
+        m_UIStaticItem.dbg_tex_name = nullptr;
+#endif
+    }
 	void BindSvgRaster(const char* FileName, SVGTintRGBA Tint);
 
 							CUIStatic				();

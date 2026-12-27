@@ -154,6 +154,9 @@ m_bCustomDraw(false)
 		xrCriticalSectionGuard Guard(&UIWindowRegistry::GetLock());
 		UIWindowRegistry::GetLiveWindows().insert(this);
 	}
+#ifdef DEBUG_DRAW
+    UIDebugger::OnWindowCreated(this);
+#endif
 #ifdef LOG_ALL_WNDS
 	ListWndCount++;
 	m_dbg_id = ListWndCount;

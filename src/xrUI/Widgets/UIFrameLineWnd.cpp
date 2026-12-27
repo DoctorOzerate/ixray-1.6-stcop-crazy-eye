@@ -92,8 +92,16 @@ bool CUIFrameLineWnd::InitTexture(const char* texture, const char* shader, bool 
     return !failed;
 }
 
+#include "../UIDebugger.h"
 void CUIFrameLineWnd::Draw()
 {
+#ifdef DEBUG_DRAW
+    if (UIDebugger::HideTexture(this))
+    {
+        inherited::Draw();
+        return;
+    }
+#endif
 	if(m_bTextureVisible)
 		DrawElements		();
 

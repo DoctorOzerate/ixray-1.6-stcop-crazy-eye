@@ -1,8 +1,12 @@
 #include "stdafx.h"
+#include "../xrEngine/ImGuiLanguage.h"
+#include "../xrCore/DebuggerSearch.h"
 #include "UIDebugger.h"
+#include "../xrCore/FullCommandLine.h"
 #include "ui_base.h"
 #include "Widgets/UIWindow.h"
 #include "Widgets/UIStatic.h"
+#include "Widgets/UI3tButton.h"
 #include "Widgets/UILines.h"
 #include "Widgets/UIProgressBar.h"
 #include "Widgets/UITrackBar.h"
@@ -16,6 +20,7 @@
 #include "Widgets/UIFrameLineWnd.h"
 #include "Widgets/UIFrameWindow.h"
 #include "UITextureMaster.h"
+#include "UIXmlInit.h"
 #include "xrUIXmlParser.h"
 #include "../xrEngine/GameFont.h"
 #include "../xrEngine/FontManager.h"
@@ -117,6 +122,8 @@ namespace
 		// Widgets in draw order as collected since the previous ImGui frame.
 		xr_vector<CUIWindow*> Drawn;
 		xr_hash_set<CUIWindow*> DrawnSet;
+        xr_hash_set<CUIWindow*> TemporaryChildren;
+        CUIWindow* PendingDetach=nullptr;
 		xr_vector<CUIWindow*> NextDrawn;
 
 		// Periodic snapshot of all live windows (used for the hidden/undrawn tree view).
@@ -125,7 +132,9 @@ namespace
 		u32 AliveStamp = 0;
 
 		char Filter[128] = {};
-		bool ShowAllBounds = false;
+		bool HideAllTextures = false;
+        xr_map<CUIWindow*,bool> HiddenTextures;
+        bool ShowAllBounds = false;
 		bool ShowLabels = false;
 		bool ShowUndrawn = false;
 		bool ShowInternalParts = false;
@@ -294,8 +303,12 @@ namespace
 		S.StatusUntil = ImGui::GetTime() + 4.0;
 	}
 
+	void ClearLayoutPointers();
 	void ResetAfterReload()
 	{
+		ClearLayoutPointers();
+		State().HiddenTextures.clear();
+		State().HideAllTextures=false;
 		// ui_reload invalidates XML caches and recreates HUD windows: every widget pointer
 		// kept in the debugger state may be dangling after this call.
 		SDebuggerState& S = State();
@@ -897,51 +910,19 @@ namespace
 		return !SameState(It->second, CaptureState(Window));
 	}
 
-	bool ContainsInsensitive(const char* Haystack, const char* Needle)
-	{
-		if (Needle == nullptr || Needle[0] == 0)
-		{
-			return true;
-		}
-
-		if (Haystack == nullptr)
-		{
-			return false;
-		}
-
-		for (const char* H = Haystack; *H != 0; ++H)
-		{
-			const char* A = H;
-			const char* B = Needle;
-
-			while (*A != 0 && *B != 0 && tolower(static_cast<unsigned char>(*A)) == tolower(static_cast<unsigned char>(*B)))
-			{
-				++A;
-				++B;
-			}
-
-			if (*B == 0)
-			{
-				return true;
-			}
-		}
-
-		return false;
-	}
-
 	bool MatchesFilter(CUIWindow* Window, const char* Filter)
 	{
-		if (ContainsInsensitive(WindowLabel(Window).c_str(), Filter))
+		if (DebuggerSearch::Contains(WindowLabel(Window).c_str(), Filter))
 		{
 			return true;
 		}
 
-		if (ContainsInsensitive(Window->WindowNodeName().c_str(), Filter))
+		if (DebuggerSearch::Contains(Window->WindowNodeName().c_str(), Filter))
 		{
 			return true;
 		}
 
-		if (ContainsInsensitive(TypeName(Window), Filter))
+		if (DebuggerSearch::Contains(TypeName(Window), Filter))
 		{
 			return true;
 		}
@@ -949,16 +930,16 @@ namespace
 		SDebuggerState& S = State();
 		const auto It = S.Sources.find(Window);
 
-		if (It != S.Sources.end() && ContainsInsensitive(It->second.XmlFile.c_str(), Filter))
+		if (It != S.Sources.end() && DebuggerSearch::Contains(It->second.XmlFile.c_str(), Filter))
 		{
 			return true;
 		}
 
 		if (CUIStatic* Static = dynamic_cast<CUIStatic*>(Window))
 		{
-			const char* Text = Static->GetText();
+			const char* Text = Static->PeekText();
 
-			if (Text != nullptr && ContainsInsensitive(Text, Filter))
+			if (Text && *Text && DebuggerSearch::Contains(Platform::ANSI_TO_UTF8(xr_string(Text)).c_str(), Filter))
 			{
 				return true;
 			}
@@ -1119,6 +1100,7 @@ namespace
 		S.DragBefore = CaptureState(Window);
 	}
 
+#include "Guides.inl"
 	void UpdateDrag(const ImVec2& MousePos)
 	{
 		SDebuggerState& S = State();
@@ -1179,6 +1161,7 @@ namespace
 			}
 		}
 
+        const auto rawPos=Pos, rawSize=Size;
 		if (S.SnapToGrid && S.GridSize > 0.01f)
 		{
 			const float G = S.GridSize;
@@ -1316,6 +1299,7 @@ namespace
 			}
 		}
 
+        SnapGuides(Pos,Size,rawPos,rawSize);
 		S.DragWindow->SetWndPos(Pos);
 		S.DragWindow->SetWndSize(Size);
 	}
@@ -1376,6 +1360,8 @@ namespace
 		}
 	}
 
+#include "LayoutLab.inl"
+
 	void ProcessInput(const ImVec2& MousePos)
 	{
 		SDebuggerState& S = State();
@@ -1386,6 +1372,8 @@ namespace
 		// never select or drag a widget on the canvas.
 		if (!CImGuiManager::Instance().IsCapturingInputs())
 		{
+            Guides().cancel();
+            Lab().box=Lab().pick=false;
 			S.Hovered = nullptr;
 
 			if (S.DragWindow != nullptr)
@@ -1406,12 +1394,15 @@ namespace
 		const bool OverImGuiWindow = PopupOpen || IsMouseOverAnyImGuiWindow(MousePos);
 
 		S.Hovered = nullptr;
+        if(GuideInput(MousePos,OverImGuiWindow))return;
 		if (!OverImGuiWindow)
 		{
 			S.Hovered = PickWindowAt(MousePos);
 		}
 
-		int HoveredHandle = HandleNone;
+		const bool selecting=Lab().box || Lab().pick || IO.KeyCtrl;
+        LayoutInput(MousePos,OverImGuiWindow);
+        int HoveredHandle = HandleNone;
 		if (!OverImGuiWindow && S.Selected != nullptr && IsAlive(S.Selected))
 		{
 			HoveredHandle = HitTestHandles(S.Selected, MousePos);
@@ -1422,17 +1413,17 @@ namespace
 			ImGui::SetMouseCursor(HandleCursor(HoveredHandle));
 		}
 
-		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !OverImGuiWindow)
+		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !OverImGuiWindow && !selecting)
 		{
 			if (HoveredHandle != HandleNone && S.Selected != nullptr)
 			{
-				StartDrag(S.Selected, HoveredHandle, MousePos);
+				if(!Locked(S.Selected)) StartDrag(S.Selected, HoveredHandle, MousePos);
 			}
 			else if (S.Hovered != nullptr)
 			{
 				S.Selected = S.Hovered;
 				S.RevealSelected = true;
-				StartDrag(S.Hovered, HandleNone, MousePos);
+				if(!Locked(S.Hovered)) StartDrag(S.Hovered, HandleNone, MousePos);
 			}
 		}
 
@@ -1525,14 +1516,14 @@ namespace
 				GoSelectionForward();
 			}
 
-			if (ImGui::IsKeyPressed(ImGuiKey_H) && S.Selected != nullptr && IsAlive(S.Selected))
+			if (!Locked(S.Selected) && ImGui::IsKeyPressed(ImGuiKey_H) && S.Selected != nullptr && IsAlive(S.Selected))
 			{
 				const SWidgetState Before = CaptureState(S.Selected);
 				S.Selected->SetVisible(!S.Selected->IsShown());
 				PushUndo(S.Selected, Before, "Toggle visibility (H)");
 			}
 
-			if (S.DragWindow == nullptr && S.Selected != nullptr && IsAlive(S.Selected))
+			if (S.DragWindow == nullptr && S.Selected != nullptr && IsAlive(S.Selected) && !Locked(S.Selected))
 			{
 				if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C))
 				{
@@ -2040,14 +2031,14 @@ namespace
 	{
 		SDebuggerState& S = State();
 
-		if (ImGui::SmallButton("Expand all"))
+		if (ImGui::SmallButton(DevText("Expand all")))
 		{
 			S.TreeExpandRequest = 1;
 		}
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Collapse all"))
+		if (ImGui::SmallButton(DevText("Collapse all")))
 		{
 			S.TreeExpandRequest = -1;
 		}
@@ -2113,7 +2104,7 @@ namespace
 
 		if (S.TreeRoots.empty())
 		{
-			ImGui::TextDisabled("Nothing was drawn this frame.");
+			ImGui::TextDisabled(DevText("Nothing was drawn this frame."));
 		}
 
 		S.RevealSelected = false;
@@ -2136,7 +2127,7 @@ namespace
 	{
 		SDebuggerState& S = State();
 
-		if (!ContainsInsensitive(Name.c_str(), S.TextureFilter))
+		if (!DebuggerSearch::Contains(Name.c_str(), S.TextureFilter))
 		{
 			return false;
 		}
@@ -2414,14 +2405,14 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Prev tex"))
+		if (ImGui::SmallButton(DevText("Prev tex")))
 		{
 			ApplyNextTexture(Target, Window, -1);
 		}
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Next tex"))
+		if (ImGui::SmallButton(DevText("Next tex")))
 		{
 			ApplyNextTexture(Target, Window, 1);
 		}
@@ -2439,7 +2430,7 @@ namespace
 			ImGui::TextDisabled("%d %s in %d groups", int(Source.size()), KindLabel, int(S.TextureGroups.size()));
 			ImGui::SameLine();
 
-			if (ImGui::SmallButton("Reload lists"))
+			if (ImGui::SmallButton(DevText("Reload lists")))
 			{
 				S.TextureListsLoaded = false;
 				S.TextureNames.clear();
@@ -2455,7 +2446,7 @@ namespace
 			const bool HasGroup = S.TextureGroup >= 0 && S.TextureGroup < int(S.TextureGroups.size());
 			const char* GroupPreview = HasGroup ? S.TextureGroups[S.TextureGroup].c_str() : "All groups";
 
-			if (ImGui::BeginCombo("Group##ui_debug_tex_group", GroupPreview))
+			if (ImGui::BeginCombo(DevText("Group##ui_debug_tex_group"), GroupPreview))
 			{
 				if (ImGui::Selectable("All groups", !HasGroup))
 				{
@@ -2474,7 +2465,7 @@ namespace
 			}
 
 			ImGui::SetNextItemWidth(300.0f);
-			ImGui::InputTextWithHint("##ui_debug_tex_filter", "Search texture name...", S.TextureFilter, sizeof(S.TextureFilter));
+			ImGui::InputTextWithHint("##ui_debug_tex_filter", DevText("Search texture name..."), S.TextureFilter, sizeof(S.TextureFilter));
 
 			ImGui::BeginChild("##ui_debug_tex_list", ImVec2(360.0f, 320.0f), ImGuiChildFlags_Borders);
 
@@ -2580,6 +2571,9 @@ namespace
 		ImGui::PopID();
 	}
 
+	void DrawTextureRemoval(CUIWindow*);
+	void DrawNewWidget(CUIWindow*);
+    void DrawChildActions(CUIWindow*);
 	void DrawInspector()
 	{
 		SDebuggerState& S = State();
@@ -2593,7 +2587,10 @@ namespace
 		}
 
 		ImGui::PushID(Window);
-		ImGui::SeparatorText("Widget");
+		ImGui::SeparatorText(DevText("Widget"));
+        DrawChildActions(Window);
+        if (!IsAlive(Window) || S.Selected!=Window){ImGui::PopID();return;}
+        DrawNewWidget(Window);
 		ImGui::TextWrapped("%s", WindowLabel(Window).c_str());
 		ImGui::TextDisabled("%s  |  %p", TypeName(Window), static_cast<void*>(Window));
 
@@ -2602,7 +2599,7 @@ namespace
 			CopyTextSafe(NameBuffer, sizeof(NameBuffer), Window->WindowName().c_str());
 			ImGui::SetNextItemWidth(280.0f);
 
-			if (ImGui::InputText("Window name##ui_debug_rename", NameBuffer, sizeof(NameBuffer)))
+			if (ImGui::InputText(DevText("Window name##ui_debug_rename"), NameBuffer, sizeof(NameBuffer)))
 			{
 				Window->SetWindowName(NameBuffer);
 			}
@@ -2612,7 +2609,7 @@ namespace
 				ImGui::SetTooltip("WindowName() — used by scripts; applied as you type.");
 			}
 
-			if (ImGui::SmallButton("Copy type + address"))
+			if (ImGui::SmallButton(DevText("Copy type + address")))
 			{
 				char TypeBuf[256];
 				xr_sprintf(TypeBuf, "%s %p", TypeName(Window), static_cast<void*>(Window));
@@ -2621,14 +2618,14 @@ namespace
 
 			ImGui::SameLine();
 
-			if (ImGui::SmallButton("Copy name"))
+			if (ImGui::SmallButton(DevText("Copy name")))
 			{
 				CopyToClipboard(WindowLabel(Window).c_str(), "name");
 			}
 
 			ImGui::SameLine();
 
-			if (ImGui::SmallButton("Copy pointer"))
+			if (ImGui::SmallButton(DevText("Copy pointer")))
 			{
 				char PtrBuf[32];
 				xr_sprintf(PtrBuf, "%p", static_cast<void*>(Window));
@@ -2637,7 +2634,7 @@ namespace
 
 			ImGui::SameLine();
 
-			if (ImGui::SmallButton("Copy node name"))
+			if (ImGui::SmallButton(DevText("Copy node name")))
 			{
 				CopyToClipboard(Window->WindowNodeName().c_str(), "node name");
 			}
@@ -2678,7 +2675,7 @@ namespace
 			ImGui::TextUnformatted(WindowLabel(Window).c_str());
 			WidgetPath += WindowLabel(Window);
 
-			if (ImGui::SmallButton("Copy widget path"))
+			if (ImGui::SmallButton(DevText("Copy widget path")))
 			{
 				CopyToClipboard(WidgetPath.c_str(), "widget path");
 			}
@@ -2699,14 +2696,14 @@ namespace
 			ImGui::TextWrapped("XML: %s", SourceIt->second.XmlFile.c_str());
 			ImGui::TextWrapped("Node: %s", SourceIt->second.XmlPath.c_str());
 
-			if (ImGui::SmallButton("Copy XML file"))
+			if (ImGui::SmallButton(DevText("Copy XML file")))
 			{
 				CopyToClipboard(SourceIt->second.XmlFile.c_str(), "XML file");
 			}
 
 			ImGui::SameLine();
 
-			if (ImGui::SmallButton("Copy node path"))
+			if (ImGui::SmallButton(DevText("Copy node path")))
 			{
 				CopyToClipboard(SourceIt->second.XmlPath.c_str(), "node path");
 			}
@@ -2716,7 +2713,7 @@ namespace
 			ImGui::TextDisabled("XML source: unknown (not initialized through CUIXmlInit)");
 		}
 
-		if (ImGui::SmallButton("Select parent"))
+		if (ImGui::SmallButton(DevText("Select parent")))
 		{
 			CUIWindow* Parent = Window->GetParent();
 			if (Parent != nullptr && IsAlive(Parent))
@@ -2727,7 +2724,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("First child"))
+		if (ImGui::SmallButton(DevText("First child")))
 		{
 			for (CUIWindow* Child : Window->GetChildWndList())
 			{
@@ -2759,7 +2756,7 @@ namespace
 			ImGui::TextDisabled("children: %d, subtree: %d, node instances: %d", Window->GetChildNum(), CountSubtree(Window), SameNodeCount);
 		}
 
-		if (ImGui::SmallButton("Go to root"))
+		if (ImGui::SmallButton(DevText("Go to root")))
 		{
 			CUIWindow* Root = Window;
 
@@ -2777,7 +2774,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Prev sibling"))
+		if (ImGui::SmallButton(DevText("Prev sibling")))
 		{
 			if (CUIWindow* Sibling = GetSibling(Window, -1))
 			{
@@ -2788,7 +2785,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Next sibling"))
+		if (ImGui::SmallButton(DevText("Next sibling")))
 		{
 			if (CUIWindow* Sibling = GetSibling(Window, 1))
 			{
@@ -2799,19 +2796,19 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Reveal in tree"))
+		if (ImGui::SmallButton(DevText("Reveal in tree")))
 		{
 			S.RevealSelected = true;
 		}
 
-		ImGui::SeparatorText("Transform");
+		ImGui::SeparatorText(DevText("Transform"));
 
 		Fvector2 Pos = Window->GetWndPos();
 		Fvector2 Size = Window->GetWndSize();
 		const SWidgetState BeforeEdit = CaptureState(Window);
 
 		float PosArray[2] = { Pos.x, Pos.y };
-		if (ImGui::DragFloat2("Position", PosArray, 0.5f, 0.0f, 0.0f, "%.2f"))
+		if (ImGui::DragFloat2(DevText("Position"), PosArray, 0.5f, 0.0f, 0.0f, "%.2f"))
 		{
 			Window->SetWndPos(Fvector2().set(PosArray[0], PosArray[1]));
 		}
@@ -2827,7 +2824,7 @@ namespace
 		}
 
 		float SizeArray[2] = { Size.x, Size.y };
-		if (ImGui::DragFloat2("Size", SizeArray, 0.5f, 0.0f, 0.0f, "%.2f"))
+		if (ImGui::DragFloat2(DevText("Size"), SizeArray, 0.5f, 0.0f, 0.0f, "%.2f"))
 		{
 			if (SizeArray[0] < 0.0f)
 			{
@@ -2887,7 +2884,7 @@ namespace
 		}
 
 		bool Visible = Window->IsShown();
-		if (ImGui::Checkbox("Visible", &Visible))
+		if (ImGui::Checkbox(DevText("Visible"), &Visible))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetVisible(Visible);
@@ -2896,8 +2893,22 @@ namespace
 
 		ImGui::SameLine();
 
+        DrawTextureRemoval(Window);
+        bool hidden = S.HiddenTextures.count(Window)!=0;
+        if (ImGui::Checkbox(DevText("Hide texture (debug preview)"), &hidden))
+        {
+            if (hidden) S.HiddenTextures[Window]=false;
+            else S.HiddenTextures.erase(Window);
+        }
+        if (hidden)
+        {
+            ImGui::SameLine();
+            ImGui::Checkbox(DevText("Include children"), &S.HiddenTextures[Window]);
+        }
+        if (UIDebugger::HideTexture(Window) && !hidden)
+            ImGui::TextDisabled("Textures hidden by View or parent");
 		bool Enabled = Window->IsEnabled();
-		if (ImGui::Checkbox("Enabled", &Enabled))
+		if (ImGui::Checkbox(DevText("Enabled"), &Enabled))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->Enable(Enabled);
@@ -2907,7 +2918,7 @@ namespace
 		ImGui::SameLine();
 
 		bool CustomDraw = Window->GetCustomDraw();
-		if (ImGui::Checkbox("CustomDraw", &CustomDraw))
+		if (ImGui::Checkbox(DevText("CustomDraw"), &CustomDraw))
 		{
 			Window->SetCustomDraw(CustomDraw);
 		}
@@ -2921,24 +2932,24 @@ namespace
 		{
 			ImGui::SeparatorText("CUIStatic");
 
-			const char* Text = Static->GetText();
+			const char* Text = Static->PeekText();
 			const xr_string Utf8Text = Platform::ANSI_TO_UTF8(xr_string(Text != nullptr ? Text : ""));
 			char TextBuffer[1024];
 			CopyTextSafe(TextBuffer, sizeof(TextBuffer), Utf8Text.c_str());
 
-			if (ImGui::InputTextMultiline("Text", TextBuffer, sizeof(TextBuffer), ImVec2(-1.0f, ImGui::GetTextLineHeight() * 3.0f)))
+			if (ImGui::InputTextMultiline(DevText("Text"), TextBuffer, sizeof(TextBuffer), ImVec2(-1.0f, ImGui::GetTextLineHeight() * 3.0f)))
 			{
 				Static->SetText(Platform::UTF8_to_CP1251(xr_string(TextBuffer)).c_str());
 			}
 
 			ImVec4 TextColor = ColorToVec(Static->GetTextColor());
-			if (ImGui::ColorEdit4("Text color", &TextColor.x, ImGuiColorEditFlags_AlphaBar))
+			if (ImGui::ColorEdit4(DevText("Text color"), &TextColor.x, ImGuiColorEditFlags_AlphaBar))
 			{
 				Static->SetTextColor(ColorFromVec(TextColor));
 			}
 
 			ImVec4 TextureColor = ColorToVec(Static->GetTextureColor());
-			if (ImGui::ColorEdit4("Texture color", &TextureColor.x, ImGuiColorEditFlags_AlphaBar))
+			if (ImGui::ColorEdit4(DevText("Texture color"), &TextureColor.x, ImGuiColorEditFlags_AlphaBar))
 			{
 				const u32 NewColor = ColorFromVec(TextureColor);
 				Static->SetTextureColor(NewColor);
@@ -2955,7 +2966,7 @@ namespace
 				// Pinning keeps the chosen RGBA by re-applying it after each update.
 				bool Pinned = (S.PinnedColorWindow == Window);
 
-				if (ImGui::Checkbox("Pin texture color (re-apply every frame)", &Pinned))
+				if (ImGui::Checkbox(DevText("Pin texture color (re-apply every frame)"), &Pinned))
 				{
 					if (Pinned)
 					{
@@ -2975,14 +2986,14 @@ namespace
 			}
 
 			bool Stretch = Static->GetStretchTexture();
-			if (ImGui::Checkbox("Stretch texture", &Stretch))
+			if (ImGui::Checkbox(DevText("Stretch texture"), &Stretch))
 			{
 				Static->SetStretchTexture(Stretch);
 			}
 
 			const char* AlignNames[] = { "Left", "Right", "Center", "Justify" };
 			int TextAlign = int(Static->TextItemControl()->GetTextAlignment());
-			if (ImGui::Combo("Text align", &TextAlign, AlignNames, IM_ARRAYSIZE(AlignNames)))
+			if (ImGui::Combo(DevText("Text align"), &TextAlign, AlignNames, IM_ARRAYSIZE(AlignNames)))
 			{
 				// SetTextAlign_script() calls GetFont()->SetAligment() without a null check:
 				// widgets without a text font (map spots, HUD icons) crash there.
@@ -2996,7 +3007,7 @@ namespace
 
 			const char* VAlignNames[] = { "Top", "Center", "Bottom" };
 			int VAlign = int(Static->TextItemControl()->GetVTextAlignment());
-			if (ImGui::Combo("V align", &VAlign, VAlignNames, IM_ARRAYSIZE(VAlignNames)))
+			if (ImGui::Combo(DevText("V align"), &VAlign, VAlignNames, IM_ARRAYSIZE(VAlignNames)))
 			{
 				Static->SetVTextAlignment(static_cast<EVTextAlignment>(VAlign));
 			}
@@ -3006,7 +3017,7 @@ namespace
 				CGameFont* CurrentFont = Static->GetFont();
 				const char* FontPreview = (CurrentFont != nullptr && CurrentFont->GetName() != nullptr) ? CurrentFont->GetName() : "(no font)";
 
-				if (ImGui::BeginCombo("Font list##ui_debug_font", FontPreview))
+				if (ImGui::BeginCombo(DevText("Font list##ui_debug_font"), FontPreview))
 				{
 					for (const auto& FontIt : g_FontManager->Fonts)
 					{
@@ -3031,7 +3042,7 @@ namespace
 				}
 			}
 
-			if (ImGui::SmallButton("Copy style"))
+			if (ImGui::SmallButton(DevText("Copy style")))
 			{
 				S.StyleClipboardValid = true;
 				S.StyleTextColor = Static->GetTextColor();
@@ -3045,7 +3056,7 @@ namespace
 			ImGui::SameLine();
 
 			ImGui::BeginDisabled(!S.StyleClipboardValid);
-			if (ImGui::SmallButton("Paste style"))
+			if (ImGui::SmallButton(DevText("Paste style")))
 			{
 				Static->SetTextColor(S.StyleTextColor);
 				Static->SetTextureColor(S.StyleTextureColor);
@@ -3071,7 +3082,7 @@ namespace
 			ImGui::EndDisabled();
 
 			float TextOffset[2] = { Static->GetTextX(), Static->GetTextY() };
-			if (ImGui::DragFloat2("Text offset", TextOffset, 0.5f, 0.0f, 0.0f, "%.2f"))
+			if (ImGui::DragFloat2(DevText("Text offset"), TextOffset, 0.5f, 0.0f, 0.0f, "%.2f"))
 			{
 				Static->SetTextOffset(TextOffset[0], TextOffset[1]);
 			}
@@ -3112,7 +3123,7 @@ namespace
 						TexRect.x1 / Surface.Width, TexRect.y1 / Surface.Height,
 						TexRect.x2 / Surface.Width, TexRect.y2 / Surface.Height);
 
-					if (ImGui::SmallButton("Copy UV rect"))
+					if (ImGui::SmallButton(DevText("Copy UV rect")))
 					{
 						char UvBuf[256];
 						xr_sprintf(UvBuf, "u0=\"%.4f\" v0=\"%.4f\" u1=\"%.4f\" v1=\"%.4f\"",
@@ -3123,7 +3134,7 @@ namespace
 
 					ImGui::SameLine();
 
-					if (ImGui::SmallButton("Fit size to texture"))
+					if (ImGui::SmallButton(DevText("Fit size to texture")))
 					{
 						const SWidgetState Before = CaptureState(Window);
 						Static->SetWndSize(Fvector2().set(TexRect.width(), TexRect.height()));
@@ -3143,13 +3154,13 @@ namespace
 				FrameLine->GetTextureName().size() != 0 ? FrameLine->GetTextureName().c_str() : "(unknown)");
 
 			bool TextureVisible = FrameLine->IsTextureVisible();
-			if (ImGui::Checkbox("Texture visible", &TextureVisible))
+			if (FrameLine->GetShader()->inited() && ImGui::Checkbox(DevText("Texture visible"), &TextureVisible))
 			{
 				FrameLine->SetTextureVisible(TextureVisible);
 			}
 
 			ImVec4 TextureColor = ColorToVec(FrameLine->GetTextureColor());
-			if (ImGui::ColorEdit4("Texture color", &TextureColor.x, ImGuiColorEditFlags_AlphaBar))
+			if (ImGui::ColorEdit4(DevText("Texture color"), &TextureColor.x, ImGuiColorEditFlags_AlphaBar))
 			{
 				FrameLine->SetTextureColor(ColorFromVec(TextureColor));
 			}
@@ -3214,7 +3225,7 @@ namespace
 			ImGui::TextDisabled("base texture: %s", FrameWindow->GetTextureName().size() != 0 ? FrameWindow->GetTextureName().c_str() : "(unknown)");
 
 			ImVec4 TextureColor = ColorToVec(FrameWindow->GetTextureColor());
-			if (ImGui::ColorEdit4("Texture color", &TextureColor.x, ImGuiColorEditFlags_AlphaBar))
+			if (ImGui::ColorEdit4(DevText("Texture color"), &TextureColor.x, ImGuiColorEditFlags_AlphaBar))
 			{
 				FrameWindow->SetTextureColor(ColorFromVec(TextureColor));
 			}
@@ -3229,9 +3240,9 @@ namespace
 				{
 					if (ImGui::BeginTable("##ui_debug_frame_window_parts", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoSavedSettings))
 					{
-						ImGui::TableSetupColumn("Part");
-						ImGui::TableSetupColumn("Size");
-						ImGui::TableSetupColumn("Preview");
+						ImGui::TableSetupColumn(DevText("Part"));
+						ImGui::TableSetupColumn(DevText("Size"));
+						ImGui::TableSetupColumn(DevText("Preview"));
 						ImGui::TableHeadersRow();
 
 						const int FramePartCount = FrameWindow->GetFramePartCount();
@@ -3280,13 +3291,13 @@ namespace
 			const float Min = Bar->GetRange_min();
 			const float Max = Bar->GetRange_max();
 			float Value = Bar->GetProgressPos();
-			if (ImGui::DragFloat("Progress", &Value, 0.01f, Min, Max, "%.2f"))
+			if (ImGui::DragFloat(DevText("Progress"), &Value, 0.01f, Min, Max, "%.2f"))
 			{
 				Bar->SetProgressPos(Value);
 			}
 
 			bool ShowBackground = Bar->IsShownBackground();
-			if (ImGui::Checkbox("Show background", &ShowBackground))
+			if (ImGui::Checkbox(DevText("Show background"), &ShowBackground))
 			{
 				Bar->ShowBackground(ShowBackground);
 			}
@@ -3297,7 +3308,7 @@ namespace
 			ImGui::SeparatorText("CUICheckButton");
 
 			bool Checked = Check->GetCheck();
-			if (ImGui::Checkbox("Checked", &Checked))
+			if (ImGui::Checkbox(DevText("Checked"), &Checked))
 			{
 				Check->SetCheck(Checked);
 			}
@@ -3320,7 +3331,7 @@ namespace
 			char EditBuffer[512];
 			CopyTextSafe(EditBuffer, sizeof(EditBuffer), Text);
 
-			if (ImGui::InputText("Edit text", EditBuffer, sizeof(EditBuffer)))
+			if (ImGui::InputText(DevText("Edit text"), EditBuffer, sizeof(EditBuffer)))
 			{
 				Edit->SetText(EditBuffer);
 			}
@@ -3352,7 +3363,7 @@ namespace
 			if (Track->IsIntMode())
 			{
 				int Value = Track->GetIValue();
-				if (ImGui::DragInt("Value", &Value, 1.0f))
+				if (ImGui::DragInt(DevText("Value"), &Value, 1.0f))
 				{
 					Track->SetIValue(Value);
 				}
@@ -3360,7 +3371,7 @@ namespace
 			else if (Track->IsFltMode())
 			{
 				float Value = Track->GetFValue();
-				if (ImGui::DragFloat("Value", &Value, 0.01f))
+				if (ImGui::DragFloat(DevText("Value"), &Value, 0.01f))
 				{
 					Track->SetFValue(Value);
 				}
@@ -3371,9 +3382,9 @@ namespace
 			}
 		}
 
-		ImGui::SeparatorText("Tools");
+		ImGui::SeparatorText(DevText("Tools"));
 
-		if (ImGui::Button("Copy XML rect"))
+		if (ImGui::Button(DevText("Copy XML rect")))
 		{
 			char Buf[256];
 			const Fvector2 P = Window->GetWndPos();
@@ -3384,7 +3395,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::Button("Copy rect"))
+		if (ImGui::Button(DevText("Copy rect")))
 		{
 			S.RectClipboardValid = true;
 			S.RectClipboardPos = Window->GetWndPos();
@@ -3395,7 +3406,7 @@ namespace
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(!S.RectClipboardValid);
-		if (ImGui::Button("Paste rect"))
+		if (ImGui::Button(DevText("Paste rect")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetWndPos(S.RectClipboardPos);
@@ -3406,7 +3417,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Copy pos"))
+		if (ImGui::SmallButton(DevText("Copy pos")))
 		{
 			S.PosClipboardValid = true;
 			S.PosClipboard = Window->GetWndPos();
@@ -3416,7 +3427,7 @@ namespace
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(!S.PosClipboardValid);
-		if (ImGui::SmallButton("Paste pos"))
+		if (ImGui::SmallButton(DevText("Paste pos")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetWndPos(S.PosClipboard);
@@ -3426,7 +3437,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Copy size"))
+		if (ImGui::SmallButton(DevText("Copy size")))
 		{
 			S.SizeClipboardValid = true;
 			S.SizeClipboard = Window->GetWndSize();
@@ -3436,7 +3447,7 @@ namespace
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(!S.SizeClipboardValid);
-		if (ImGui::SmallButton("Paste size"))
+		if (ImGui::SmallButton(DevText("Paste size")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetWndSize(S.SizeClipboard);
@@ -3446,7 +3457,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::Button("Reset to first-seen"))
+		if (ImGui::Button(DevText("Reset to first-seen")))
 		{
 			const auto It = S.Initial.find(Window);
 			if (It != S.Initial.end())
@@ -3459,7 +3470,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Reset position"))
+		if (ImGui::SmallButton(DevText("Reset position")))
 		{
 			const auto It = S.Initial.find(Window);
 
@@ -3473,7 +3484,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Reset size"))
+		if (ImGui::SmallButton(DevText("Reset size")))
 		{
 			const auto It = S.Initial.find(Window);
 
@@ -3487,21 +3498,21 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Hide children"))
+		if (ImGui::SmallButton(DevText("Hide children")))
 		{
 			SetChildrenVisible(Window, false);
 		}
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Show children"))
+		if (ImGui::SmallButton(DevText("Show children")))
 		{
 			SetChildrenVisible(Window, true);
 		}
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Copy full info"))
+		if (ImGui::SmallButton(DevText("Copy full info")))
 		{
 			char Buf[512];
 			const Fvector2 P = Window->GetWndPos();
@@ -3518,7 +3529,7 @@ namespace
 
 		ImGui::BeginDisabled(Window->GetAlignment() != waNone);
 
-		if (ImGui::SmallButton("H left"))
+		if (ImGui::SmallButton(DevText("H left")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Fvector2 NewPos = Window->GetWndPos();
@@ -3529,7 +3540,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("H center"))
+		if (ImGui::SmallButton(DevText("H center")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Fvector2 NewPos = Window->GetWndPos();
@@ -3540,7 +3551,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("H right"))
+		if (ImGui::SmallButton(DevText("H right")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Fvector2 NewPos = Window->GetWndPos();
@@ -3549,7 +3560,7 @@ namespace
 			PushUndo(Window, Before, "Align right in parent");
 		}
 
-		if (ImGui::SmallButton("V top"))
+		if (ImGui::SmallButton(DevText("V top")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Fvector2 NewPos = Window->GetWndPos();
@@ -3560,7 +3571,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("V middle"))
+		if (ImGui::SmallButton(DevText("V middle")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Fvector2 NewPos = Window->GetWndPos();
@@ -3571,7 +3582,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("V bottom"))
+		if (ImGui::SmallButton(DevText("V bottom")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Fvector2 NewPos = Window->GetWndPos();
@@ -3582,7 +3593,7 @@ namespace
 
 		ImGui::EndDisabled();
 
-		if (ImGui::SmallButton("Center in parent"))
+		if (ImGui::SmallButton(DevText("Center in parent")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			const Fvector2 Sz = Window->GetWndSize();
@@ -3592,7 +3603,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Fill parent"))
+		if (ImGui::SmallButton(DevText("Fill parent")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetWndPos(Fvector2().set(0.0f, 0.0f));
@@ -3602,14 +3613,14 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Fit parent size"))
+		if (ImGui::SmallButton(DevText("Fit parent size")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Window->SetWndSize(ParentSize);
 			PushUndo(Window, Before, "Fit parent size");
 		}
 
-		if (ImGui::SmallButton("Scale x2"))
+		if (ImGui::SmallButton(DevText("Scale x2")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Fvector2 P = Window->GetWndPos();
@@ -3627,7 +3638,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Scale /2"))
+		if (ImGui::SmallButton(DevText("Scale /2")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			Fvector2 P = Window->GetWndPos();
@@ -3643,7 +3654,7 @@ namespace
 			PushUndo(Window, Before, "Scale /2");
 		}
 
-		if (ImGui::SmallButton("Prev same type"))
+		if (ImGui::SmallButton(DevText("Prev same type")))
 		{
 			if (CUIWindow* SameType = GetAdjacentSameType(Window, -1))
 			{
@@ -3654,7 +3665,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Next same type"))
+		if (ImGui::SmallButton(DevText("Next same type")))
 		{
 			if (CUIWindow* SameType = GetAdjacentSameType(Window, 1))
 			{
@@ -3665,18 +3676,18 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Copy subtree"))
+		if (ImGui::SmallButton(DevText("Copy subtree")))
 		{
 			xr_string Tree;
 			AppendSubtreeText(Window, 0, Tree);
 			CopyToClipboard(Tree.c_str(), "subtree");
 		}
 
-		ImGui::SeparatorText("Z-order");
+		ImGui::SeparatorText(DevText("Z-order"));
 
 		ImGui::BeginDisabled(Window->GetParent() == nullptr);
 
-		if (ImGui::SmallButton("Send to back"))
+		if (ImGui::SmallButton(DevText("Send to back")))
 		{
 			if (MoveWindowInParentList(Window, false))
 			{
@@ -3686,7 +3697,7 @@ namespace
 
 		ImGui::SameLine();
 
-		if (ImGui::SmallButton("Bring to front"))
+		if (ImGui::SmallButton(DevText("Bring to front")))
 		{
 			if (MoveWindowInParentList(Window, true))
 			{
@@ -3696,9 +3707,9 @@ namespace
 
 		ImGui::EndDisabled();
 
-		ImGui::SeparatorText("Visibility");
+		ImGui::SeparatorText(DevText("Visibility"));
 
-		if (ImGui::Button(S.SoloActive ? "Solo: restore all" : "Solo: show only this subtree"))
+		if (ImGui::Button(S.SoloActive ? DevText("Solo: restore all") : DevText("Solo: show only this subtree")))
 		{
 			if (S.SoloActive)
 			{
@@ -4024,6 +4035,10 @@ namespace
 			fabsf(W - Source.XmlWidth) < 0.01f && fabsf(H - Source.XmlHeight) < 0.01f;
 	}
 
+#include "TextureRemoval.inl"
+#include "WidgetCreation.inl"
+#include "WidgetStructure.inl"
+
 	xr_string QuickSaveRoot()
 	{
 		string_path Path{};
@@ -4335,12 +4350,12 @@ namespace
 
 		ImGui::SetNextWindowSize(ImVec2(1040.0f, 580.0f), ImGuiCond_FirstUseEver);
 
-		if (ImGui::Begin("UI Debugger - History", &S.ShowHistory))
+		if (ImGui::Begin(DevText("UI Debugger - History"), &S.ShowHistory))
 		{
 			const xr_string LogPath = HistoryLogPath();
 			ImGui::TextWrapped("Journal of committed UI edits: position/size, visibility and enabled toggles, Undo/Redo and Quick save events. Every entry is also appended to ui_debugger_history.txt in appdata (all sessions).");
 
-			if (ImGui::Button("Copy session journal"))
+			if (ImGui::Button(DevText("Copy session journal")))
 			{
 				xr_string Copy = "UI Debugger change history (current session)\r\n";
 				for (const SHistoryEntry& Entry : S.ChangeHistory)
@@ -4374,7 +4389,7 @@ namespace
 
 			ImGui::SameLine();
 
-			if (ImGui::Button("Reload saved log"))
+			if (ImGui::Button(DevText("Reload saved log")))
 			{
 				S.SavedHistoryLoaded = false;
 				S.SavedHistoryLines.clear();
@@ -4383,7 +4398,7 @@ namespace
 
 			ImGui::SameLine();
 
-			if (ImGui::Button("Clear history..."))
+			if (ImGui::Button(DevText("Clear history...")))
 			{
 				ImGui::OpenPopup("Clear UI change history?");
 			}
@@ -4396,7 +4411,7 @@ namespace
 				ImGui::TextWrapped("Clear the in-game journal and erase appdata\\ui_debugger_history.txt?");
 				ImGui::TextDisabled("Undo/Redo stack and current widget states are not touched.");
 
-				if (ImGui::Button("Clear", ImVec2(120.0f, 0.0f)))
+				if (ImGui::Button(DevText("Clear"), ImVec2(120.0f, 0.0f)))
 				{
 					std::ofstream Out(LogPath.c_str(), std::ios::binary | std::ios::trunc);
 					Out.close();
@@ -4411,7 +4426,7 @@ namespace
 
 				ImGui::SameLine();
 
-				if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)))
+				if (ImGui::Button(DevText("Cancel"), ImVec2(120.0f, 0.0f)))
 				{
 					ImGui::CloseCurrentPopup();
 				}
@@ -4421,7 +4436,7 @@ namespace
 
 			if (ImGui::BeginTabBar("##ui_debug_history_tabs"))
 			{
-				if (ImGui::BeginTabItem("This session"))
+				if (ImGui::BeginTabItem(DevText("This session")))
 				{
 					if (S.ChangeHistory.empty())
 					{
@@ -4439,10 +4454,10 @@ namespace
 						{
 							ImGui::TableSetupScrollFreeze(0, 1);
 							ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 42.0f);
-							ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 64.0f);
-							ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 190.0f);
-							ImGui::TableSetupColumn("Widget", ImGuiTableColumnFlags_WidthStretch, 0.9f);
-							ImGui::TableSetupColumn("Changes", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+							ImGui::TableSetupColumn(DevText("Time"), ImGuiTableColumnFlags_WidthFixed, 64.0f);
+							ImGui::TableSetupColumn(DevText("Action"), ImGuiTableColumnFlags_WidthFixed, 190.0f);
+							ImGui::TableSetupColumn(DevText("Widget"), ImGuiTableColumnFlags_WidthStretch, 0.9f);
+							ImGui::TableSetupColumn(DevText("Changes"), ImGuiTableColumnFlags_WidthStretch, 1.4f);
 							ImGui::TableHeadersRow();
 
 							for (int Index = int(S.ChangeHistory.size()) - 1; Index >= 0; --Index)
@@ -4506,7 +4521,7 @@ namespace
 
 						if (SelectedEntry != nullptr)
 						{
-							ImGui::SeparatorText("Selected entry");
+							ImGui::SeparatorText(DevText("Selected entry"));
 							ImGui::Text("#%u  %s  %s", SelectedEntry->Seq, SelectedEntry->Timestamp.c_str(), SelectedEntry->Action.c_str());
 							ImGui::TextDisabled("Widget: %s (%s)  |  Node: %s  |  XML: %s",
 								SelectedEntry->WidgetLabel.c_str(), SelectedEntry->WidgetType.c_str(),
@@ -4525,7 +4540,7 @@ namespace
 
 								ImGui::BeginDisabled(!bLive);
 
-								if (ImGui::Button("Select widget"))
+								if (ImGui::Button(DevText("Select widget")))
 								{
 									S.Selected = EntryWindow;
 									S.RevealSelected = true;
@@ -4533,7 +4548,7 @@ namespace
 
 								ImGui::SameLine();
 
-								if (ImGui::Button("Restore state before this change"))
+								if (ImGui::Button(DevText("Restore state before this change")))
 								{
 									if (EntryWindow != nullptr && IsAlive(EntryWindow))
 									{
@@ -4569,7 +4584,7 @@ namespace
 					ImGui::EndTabItem();
 				}
 
-				if (ImGui::BeginTabItem("Saved log file"))
+				if (ImGui::BeginTabItem(DevText("Saved log file")))
 				{
 					if (!S.SavedHistoryLoaded)
 						LoadSavedHistoryFile();
@@ -4604,16 +4619,16 @@ namespace
 
 		ImGui::SetNextWindowSize(ImVec2(920.0f, 540.0f), ImGuiCond_FirstUseEver);
 
-		if (ImGui::Begin("UI Debugger - Changes", &S.ShowChanges))
+		if (ImGui::Begin(DevText("UI Debugger - Changes"), &S.ShowChanges))
 		{
 			ImGui::TextWrapped("One row = one changed property of a widget vs the first-seen state. Revert restores only that property. Quick save puts patched copies of all changed XMLs in the staging folder (game XMLs are not modified; visible/enabled are runtime-only and are not written).");
 
-			if (ImGui::Button("Revert all changes"))
+			if (ImGui::Button(DevText("Revert all changes")))
 				ResetAllModified();
 
 			ImGui::SameLine();
 
-			if (ImGui::Button("Quick save XML"))
+			if (ImGui::Button(DevText("Quick save XML")))
 				QuickSaveChangedXml();
 
 			ImGui::SameLine();
@@ -4624,10 +4639,10 @@ namespace
 			if (ImGui::BeginTable("##ui_debug_changes_table", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp, ImVec2(0.0f, -1.0f)))
 			{
 				ImGui::TableSetupScrollFreeze(0, 1);
-				ImGui::TableSetupColumn("Widget", ImGuiTableColumnFlags_WidthStretch, 1.6f);
-				ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthFixed, 74.0f);
-				ImGui::TableSetupColumn("First seen", ImGuiTableColumnFlags_WidthFixed, 92.0f);
-				ImGui::TableSetupColumn("Now", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+				ImGui::TableSetupColumn(DevText("Widget"), ImGuiTableColumnFlags_WidthStretch, 1.6f);
+				ImGui::TableSetupColumn(DevText("Property"), ImGuiTableColumnFlags_WidthFixed, 74.0f);
+				ImGui::TableSetupColumn(DevText("First seen"), ImGuiTableColumnFlags_WidthFixed, 92.0f);
+				ImGui::TableSetupColumn(DevText("Now"), ImGuiTableColumnFlags_WidthFixed, 92.0f);
 				ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 76.0f);
 				ImGui::TableHeadersRow();
 
@@ -4692,7 +4707,7 @@ namespace
 							ImGui::TextUnformatted(NewBool ? "yes" : "no");
 
 						ImGui::TableSetColumnIndex(4);
-						if (ImGui::SmallButton("Revert"))
+						if (ImGui::SmallButton(DevText("Revert")))
 							RevertChange(Window, Field);
 
 						ImGui::PopID();
@@ -4723,42 +4738,42 @@ namespace
 		ImGui::TextDisabled("%s (%s)", WindowLabel(Window).c_str(), TypeName(Window));
 		ImGui::Separator();
 
-		if (ImGui::MenuItem("Select + reveal in tree"))
+		if (ImGui::MenuItem(DevText("Select + reveal in tree")))
 		{
 			S.Selected = Window;
 			S.RevealSelected = true;
 		}
 
-		if (ImGui::MenuItem("Copy name"))
+		if (ImGui::MenuItem(DevText("Copy name")))
 			CopyToClipboard(WindowLabel(Window).c_str(), "name");
 
-		if (ImGui::MenuItem("Copy type + address"))
+		if (ImGui::MenuItem(DevText("Copy type + address")))
 		{
 			char Buf[256];
 			xr_sprintf(Buf, sizeof(Buf), "%s %p", TypeName(Window), static_cast<void*>(Window));
 			CopyToClipboard(Buf, "type + address");
 		}
 
-		if (ImGui::MenuItem("Copy node path"))
+		if (ImGui::MenuItem(DevText("Copy node path")))
 			CopyToClipboard(Window->WindowNodeName().c_str(), "node path");
 
 		ImGui::Separator();
 
 		const bool bModified = IsModified(Window);
 
-		if (ImGui::MenuItem("Revert position", nullptr, false, bModified))
+		if (ImGui::MenuItem(DevText("Revert position"), nullptr, false, bModified))
 		{
 			RevertChange(Window, EChangedField::PosX);
 			RevertChange(Window, EChangedField::PosY);
 		}
 
-		if (ImGui::MenuItem("Revert size", nullptr, false, bModified))
+		if (ImGui::MenuItem(DevText("Revert size"), nullptr, false, bModified))
 		{
 			RevertChange(Window, EChangedField::Width);
 			RevertChange(Window, EChangedField::Height);
 		}
 
-		if (ImGui::MenuItem("Revert all changes of this widget", nullptr, false, bModified))
+		if (ImGui::MenuItem(DevText("Revert all changes of this widget"), nullptr, false, bModified))
 		{
 			const auto It = S.Initial.find(Window);
 			if (It != S.Initial.end())
@@ -4771,7 +4786,7 @@ namespace
 
 		ImGui::Separator();
 
-		if (ImGui::MenuItem(Window->IsShown() ? "Hide widget" : "Show widget"))
+		if (ImGui::MenuItem(Window->IsShown() ? DevText("Hide widget") : DevText("Show widget")))
 		{
 			const SWidgetState Before = CaptureState(Window);
 			const bool bShow = !Window->IsShown();
@@ -4779,15 +4794,15 @@ namespace
 			PushUndo(Window, Before, bShow ? "Show widget (context menu)" : "Hide widget (context menu)");
 		}
 
-		if (ImGui::MenuItem("Solo: show only this subtree"))
+		if (ImGui::MenuItem(DevText("Solo: show only this subtree")))
 			EnterSolo(Window);
 
-		if (S.SoloActive && ImGui::MenuItem("Restore solo"))
+		if (S.SoloActive && ImGui::MenuItem(DevText("Restore solo")))
 			RestoreSolo();
 
 		ImGui::Separator();
 
-		if (ImGui::MenuItem("Select parent"))
+		if (ImGui::MenuItem(DevText("Select parent")))
 		{
 			CUIWindow* Parent = Window->GetParent();
 			if (Parent != nullptr && IsAlive(Parent))
@@ -4797,7 +4812,7 @@ namespace
 			}
 		}
 
-		if (ImGui::MenuItem("Go to root"))
+		if (ImGui::MenuItem(DevText("Go to root")))
 		{
 			CUIWindow* Root = Window;
 			while (Root->GetParent() != nullptr)
@@ -4980,6 +4995,20 @@ namespace
 	}
 } // namespace
 
+bool UIDebugger::HideTexture(CUIWindow* window)
+{
+    if (!IsEnabled()) return false;
+    auto& s = State();
+    if (s.HideAllTextures) return true;
+    if (s.HiddenTextures.empty()) return false;
+    for (auto p=window;p;p=p->GetParent())
+    {
+        auto it=s.HiddenTextures.find(p);
+        if (it!=s.HiddenTextures.end() && (p==window || it->second)) return true;
+    }
+    return false;
+}
+
 bool UIDebugger::IsEnabled()
 {
 	return Engine.External.EditorStates[static_cast<u8>(EditorUI::UI_General)];
@@ -5000,8 +5029,30 @@ void UIDebugger::OnWindowDrawn(CUIWindow* Window)
 	State().NextDrawn.push_back(Window);
 }
 
+void UIDebugger::OnWindowCreated(CUIWindow* Window)
+{
+#ifdef _WIN32
+    if(Lab().trace && IsEnabled())
+    {
+        void* frames[16]{};
+        auto count=CaptureStackBackTrace(2,16,frames,nullptr);
+        Lab().stacks[Window].assign(frames,frames+count);
+    }
+#endif
+}
+
 void UIDebugger::OnWindowDestroyed(CUIWindow* Window)
 {
+    if(Lab().open && IsEnabled())
+    {
+        auto source=State().Sources.find(Window);
+        if(source!=State().Sources.end() && source->second.XmlFile.size() && !source->second.XmlNodePath.empty())
+            ++Lab().destroyed[xr_string(source->second.XmlFile.c_str())+" / "+source->second.XmlNodePath.c_str()];
+    }
+    Lab().remove(Window);
+    State().TemporaryChildren.erase(Window);
+    if(State().PendingDetach==Window)State().PendingDetach=nullptr;
+    State().HiddenTextures.erase(Window);
 	SDebuggerState& S = State();
 
 	if (S.Selected == Window)
@@ -5066,6 +5117,7 @@ void UIDebugger::Render()
 
 	if (!IsEnabled())
 	{
+        Guides().cancel();
 		S.NextDrawn.clear();
 		S.Drawn.clear();
 		S.DrawnSet.clear();
@@ -5260,7 +5312,89 @@ void UIDebugger::Render()
 	}
 
 	const ImVec2 MousePos = ImGui::GetIO().MousePos;
+    if(Core.ParamsData.test(ECoreParams::autotest) && strstr(FullCommandLine(), "-debugger_smoke"))
+    {
+        Lab().open=true;
+        if(S.FrameCounter==12 || S.FrameCounter==20)
+        {
+            S.HideAllTextures=S.FrameCounter==12;
+            Msg("~ [layout-test] hide textures %d",int(S.HideAllTextures));
+        }
+        if(S.FrameCounter==10)
+        {
+            InspectLayout();
+            {
+                auto& g=Guides();
+                CUIWindow parent,child;
+                parent.SetWndPos(Fvector2().set(45,55));
+                child.SetWndPos(Fvector2().set(12,9));
+                parent.AttachChild(&child);
+                const auto before=S.DragWindow;
+                int handle=S.DragHandle;
+                S.DragWindow=&child;
+                Lab().rulers=Lab().guides=true;
+                float zx=ui_core::get_current_zx(),zy=ui_core::get_current_zy();
+                g.lines={{0,107*zx},{1,104*zy}};
+                Fvector2 pos=Fvector2().set(12+3/zx,9-2/zy),size=Fvector2().set(100,40);
+                S.DragHandle=HandleNone;
+                SnapGuides(pos,size,pos,size);
+                bool move=fabsf(pos.x-12)<0.01f && fabsf(pos.y-9)<0.01f;
+                S.DragHandle=HandleLeft;
+                g.lines[0].px=57*zx+2;
+                SnapGuides(pos,size,pos,size);
+                bool resize=fabsf(pos.x-12-2/zx)<0.01f && fabsf(pos.x+size.x-112)<0.01f;
+                S.DragWindow=before;S.DragHandle=handle;
+                parent.DetachChild(&child);
+                Msg("~ [guide-test] nested move %d resize %d",int(move),int(resize));
+            }
+            if(strstr(FullCommandLine(),"-widget_fixture"))
+            {
+                CUIWindow parent;
+                UIDebugger::SetWindowSource(&parent,"ui\\uidbg_widget_fixture.xml","root","root[0]",0,0,0,0);
+                NewWidget spec;
+                spec.kind=1;
+                CopyTextSafe(spec.label,sizeof(spec.label),"st_exit");
+                bool live=CreateWidget(&parent,spec,false);
+                CopyTextSafe(spec.name,sizeof(spec.name),"image");
+                spec.kind=0;
+                const auto& names=GetTexturePickerNames(ETextureTarget::Static);
+                if(!names.empty())spec.texture=names.front().c_str();
+                bool added=!spec.texture.empty() && CreateWidget(&parent,spec,true);
+                TextureEdit edit;
+                bool removed=false;
+                bool prepared=added && PrepareTextureEdit(S.Selected,edit);
+                if(added)
+                {
+                    auto& src=S.Sources.at(S.Selected);
+                    Msg("~ [widget-test] prepared %d source %s path %s width %.1f",int(prepared),src.XmlFile.c_str(),src.XmlNodePath.c_str(),src.XmlWidth);
+                }
+                if(prepared)
+                {
+                    removed=SaveTextureEdit(edit);
+                    auto image=dynamic_cast<CUIStatic*>(S.Selected);
+                    if(image){image->RemoveTextureBinding();removed=removed && !image->GetShader()->inited();}
+                }
+                if(removed)
+                {
+                    auto original=S.Selected;
+                    tinyxml2::XMLDocument before,after,check;
+                    TextureEdit snapshot;
+                    bool cloned=LoadWidgetSource(original,snapshot,before) && EditChild(original,snapshot,true,"image_copy",12,4);
+                    auto clone=S.Selected;
+                    bool deleted=cloned && LoadWidgetSource(original,snapshot,after) && EditChild(original,snapshot,false,"",0,0);
+                    auto shifted=deleted?LoadWidgetSource(clone,snapshot,check):nullptr;
+                    Msg("~ [widget-test] cloned %d deleted %d shifted %d",int(cloned),int(deleted),int(shifted!=nullptr));
+                }
+                Msg("~ [widget-test] live %d added %d removed %d status %s",int(live),int(added),int(removed),S.Status);
+                S.Selected=nullptr;
+            }
+            Msg("~ [layout-test] scanned %u widgets, %u diagnostic rows",unsigned(S.Drawn.size()),unsigned(Lab().issues.size()));
+        }
+    }
+    Guides().hit[0]=Guides().hit[1]=Guides().hover=-1;
 	ProcessInput(MousePos);
+    GuideOverlay();
+	DrawLayoutLab();
 
 	bool& Open = Engine.External.EditorStates[static_cast<u8>(EditorUI::UI_General)];
 
@@ -5273,7 +5407,7 @@ void UIDebugger::Render()
 	ImGui::SetNextWindowSize(ImVec2(780.0f, 640.0f), ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowPos(ImVec2(60.0f, 80.0f), ImGuiCond_FirstUseEver);
 
-	if (!ImGui::Begin("UI Debugger", &Open, ImGuiWindowFlags_MenuBar))
+	if (!ImGui::Begin(DevText("UI Debugger"), &Open, ImGuiWindowFlags_MenuBar))
 	{
 		ImGui::End();
 		DrawChangesWindow();
@@ -5302,46 +5436,47 @@ void UIDebugger::Render()
 
 	if (ImGui::BeginMenuBar())
 	{
-		if (ImGui::BeginMenu("Edit"))
+		ImGui::MenuItem(DevText("Layout tools"),nullptr,&Lab().open);
+		if (ImGui::BeginMenu(DevText("Edit")))
 		{
-			if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !S.Undo.empty()))
+			if (ImGui::MenuItem(DevText("Undo"), "Ctrl+Z", false, !S.Undo.empty()))
 			{
 				DoUndo();
 			}
 
-			if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !S.Redo.empty()))
+			if (ImGui::MenuItem(DevText("Redo"), "Ctrl+Y", false, !S.Redo.empty()))
 			{
 				DoRedo();
 			}
 
-			if (ImGui::MenuItem("Change history..."))
+			if (ImGui::MenuItem(DevText("Change history...")))
 			{
 				S.ShowHistory = true;
 			}
 
 			ImGui::Separator();
 
-			if (ImGui::MenuItem("Reload UI (ui_reload)"))
+			if (ImGui::MenuItem(DevText("Reload UI (ui_reload)")))
 			{
 				ReloadUI();
 			}
 
-			if (ImGui::MenuItem("Reset all edited widgets"))
+			if (ImGui::MenuItem(DevText("Reset all edited widgets")))
 			{
 				ResetAllModified();
 			}
 
-			if (ImGui::MenuItem("Save report to file"))
+			if (ImGui::MenuItem(DevText("Save report to file")))
 			{
 				WriteReport();
 			}
 
-			if (ImGui::MenuItem("Copy report to clipboard"))
+			if (ImGui::MenuItem(DevText("Copy report to clipboard")))
 			{
 				CopyReport();
 			}
 
-			if (ImGui::MenuItem("Clear undo history", nullptr, false, !S.Undo.empty() || !S.Redo.empty()))
+			if (ImGui::MenuItem(DevText("Clear undo history"), nullptr, false, !S.Undo.empty() || !S.Redo.empty()))
 			{
 				S.Undo.clear();
 				S.Redo.clear();
@@ -5349,17 +5484,17 @@ void UIDebugger::Render()
 
 			ImGui::Separator();
 
-			if (ImGui::MenuItem("Dump visible layout to log"))
+			if (ImGui::MenuItem(DevText("Dump visible layout to log")))
 			{
 				DumpVisibleLayout();
 			}
 
-			if (ImGui::MenuItem("Dump widget type stats to log"))
+			if (ImGui::MenuItem(DevText("Dump widget type stats to log")))
 			{
 				DumpTypeStats();
 			}
 
-			if (ImGui::MenuItem("Show all alive windows (reset visibility)"))
+			if (ImGui::MenuItem(DevText("Show all alive windows (reset visibility)")))
 			{
 				ShowAllAlive();
 			}
@@ -5367,30 +5502,40 @@ void UIDebugger::Render()
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("View"))
+		if (ImGui::BeginMenu(DevText("View")))
 		{
-			ImGui::Checkbox("Show bounds of all drawn widgets", &S.ShowAllBounds);
-			ImGui::Checkbox("Show widget labels", &S.ShowLabels);
-			ImGui::Checkbox("Show ancestor bounds", &S.ShowAncestorBounds);
-			ImGui::Checkbox("Show undrawn / hidden windows in tree", &S.ShowUndrawn);
-			ImGui::Checkbox("Show internal / service parts (backgrounds etc.)", &S.ShowInternalParts);
+            ImGui::MenuItem(DevText("Rulers"),"Ctrl+R",&Lab().rulers);
+            ImGui::MenuItem(DevText("Guides"),"Ctrl+;",&Lab().guides);
+            ImGui::MenuItem(DevText("Snap to guides"),nullptr,&Guides().snap);
+            ImGui::MenuItem(DevText("Lock guides"),nullptr,&Guides().locked);
+            ImGui::MenuItem(DevText("Hide all UI textures"), nullptr, &S.HideAllTextures);
+            if (ImGui::MenuItem(DevText("Restore hidden UI textures")))
+            {
+                S.HideAllTextures=false;
+                S.HiddenTextures.clear();
+            }
+			ImGui::Checkbox(DevText("Show bounds of all drawn widgets"), &S.ShowAllBounds);
+			ImGui::Checkbox(DevText("Show widget labels"), &S.ShowLabels);
+			ImGui::Checkbox(DevText("Show ancestor bounds"), &S.ShowAncestorBounds);
+			ImGui::Checkbox(DevText("Show undrawn / hidden windows in tree"), &S.ShowUndrawn);
+			ImGui::Checkbox(DevText("Show internal / service parts (backgrounds etc.)"), &S.ShowInternalParts);
 			ImGui::SetItemTooltip("Show unnamed service internals such as button backgrounds. Hidden by default so composite controls read as one item.");
-			ImGui::Checkbox("Only edited widgets (flat list)", &S.OnlyEdited);
-			ImGui::Checkbox("Snap to grid", &S.SnapToGrid);
-			ImGui::Checkbox("Snap to sibling edges", &S.SnapToSiblings);
-			ImGui::Checkbox("Hide hint text", &S.HideHints);
+			ImGui::Checkbox(DevText("Only edited widgets (flat list)"), &S.OnlyEdited);
+			ImGui::Checkbox(DevText("Snap to grid"), &S.SnapToGrid);
+			ImGui::Checkbox(DevText("Snap to sibling edges"), &S.SnapToSiblings);
+			ImGui::Checkbox(DevText("Hide hint text"), &S.HideHints);
 			ImGui::SetNextItemWidth(90.0f);
-			ImGui::DragFloat("Grid size", &S.GridSize, 0.5f, 1.0f, 128.0f, "%.1f");
+			ImGui::DragFloat(DevText("Grid size"), &S.GridSize, 0.5f, 1.0f, 128.0f, "%.1f");
 			ImGui::SetNextItemWidth(140.0f);
-			ImGui::SliderFloat("Bounds alpha", &S.BoundsAlpha, 10.0f, 255.0f, "%.0f");
+			ImGui::SliderFloat(DevText("Bounds alpha"), &S.BoundsAlpha, 10.0f, 255.0f, "%.0f");
 			ImGui::SetNextItemWidth(140.0f);
-			ImGui::DragFloat("Nudge step", &S.NudgeStep, 0.05f, 0.05f, 20.0f, "%.2f");
+			ImGui::DragFloat(DevText("Nudge step"), &S.NudgeStep, 0.05f, 0.05f, 20.0f, "%.2f");
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("Window"))
+		if (ImGui::BeginMenu(DevText("Window")))
 		{
-			if (ImGui::MenuItem("Undock / reset position and size"))
+			if (ImGui::MenuItem(DevText("Undock / reset position and size")))
 			{
 				ImGui::DockContextQueueUndockWindow(ImGui::GetCurrentContext(), ImGui::GetCurrentWindow());
 				S.UndockResetPending = true;
@@ -5404,7 +5549,7 @@ void UIDebugger::Render()
 		ImGui::EndMenuBar();
 	}
 
-	if (ImGui::Button("Reload UI"))
+	if (ImGui::Button(DevText("Reload UI")))
 	{
 		ReloadUI();
 	}
@@ -5412,7 +5557,7 @@ void UIDebugger::Render()
 	ImGui::SameLine();
 
 	ImGui::BeginDisabled(S.Undo.empty());
-	if (ImGui::Button("Undo"))
+	if (ImGui::Button(DevText("Undo")))
 	{
 		DoUndo();
 	}
@@ -5421,7 +5566,7 @@ void UIDebugger::Render()
 	ImGui::SameLine();
 
 	ImGui::BeginDisabled(S.Redo.empty());
-	if (ImGui::Button("Redo"))
+	if (ImGui::Button(DevText("Redo")))
 	{
 		DoRedo();
 	}
@@ -5430,7 +5575,7 @@ void UIDebugger::Render()
 	ImGui::SameLine();
 
 	ImGui::BeginDisabled(S.HistoryBack.empty());
-	if (ImGui::Button("Back"))
+	if (ImGui::Button(DevText("Back")))
 	{
 		GoSelectionBack();
 	}
@@ -5439,7 +5584,7 @@ void UIDebugger::Render()
 	ImGui::SameLine();
 
 	ImGui::BeginDisabled(S.HistoryForward.empty());
-	if (ImGui::Button("Fwd"))
+	if (ImGui::Button(DevText("Fwd")))
 	{
 		GoSelectionForward();
 	}
@@ -5447,14 +5592,14 @@ void UIDebugger::Render()
 
 	ImGui::SameLine();
 
-	if (ImGui::Button("Changes..."))
+	if (ImGui::Button(DevText("Changes...")))
 	{
 		S.ShowChanges = true;
 	}
 
 	ImGui::SameLine();
 
-	if (ImGui::Button("History..."))
+	if (ImGui::Button(DevText("History...")))
 	{
 		S.ShowHistory = true;
 	}
@@ -5463,7 +5608,7 @@ void UIDebugger::Render()
 
 	ImGui::SameLine();
 
-	if (ImGui::Button("Quick save XML"))
+	if (ImGui::Button(DevText("Quick save XML")))
 	{
 		QuickSaveChangedXml();
 	}
@@ -5471,19 +5616,19 @@ void UIDebugger::Render()
 	ImGui::SetItemTooltip("Write patched copies of all changed XMLs to appdata\\ui_debugger_quicksave (Ctrl+S). Source files are not modified.");
 
 	ImGui::SameLine();
-	ImGui::Checkbox("Bounds##all", &S.ShowAllBounds);
+	ImGui::Checkbox(DevText("Bounds##all"), &S.ShowAllBounds);
 
 	ImGui::SameLine();
-	ImGui::Checkbox("Labels##all", &S.ShowLabels);
+	ImGui::Checkbox(DevText("Labels##all"), &S.ShowLabels);
 
 	ImGui::SameLine();
-	ImGui::Checkbox("Parents##all", &S.ShowAncestorBounds);
+	ImGui::Checkbox(DevText("Parents##all"), &S.ShowAncestorBounds);
 
 	ImGui::SameLine();
-	ImGui::Checkbox("Snap##all", &S.SnapToGrid);
+	ImGui::Checkbox(DevText("Snap##all"), &S.SnapToGrid);
 
 	ImGui::SameLine();
-	ImGui::Checkbox("Snap sib##all", &S.SnapToSiblings);
+	ImGui::Checkbox(DevText("Snap sib##all"), &S.SnapToSiblings);
 
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(80.0f);
@@ -5494,7 +5639,7 @@ void UIDebugger::Render()
 
 	ImGui::SameLine();
 
-	if (ImGui::SmallButton("Refresh"))
+	if (ImGui::SmallButton(DevText("Refresh")))
 	{
 		RefreshAliveNow();
 	}
@@ -5531,9 +5676,9 @@ void UIDebugger::Render()
 	ImGui::SetNextItemWidth(FilterWidth);
 	ImGui::InputTextWithHint("##filter", "Filter: name / node / type / XML / text", S.Filter, sizeof(S.Filter));
 	ImGui::SameLine();
-	ImGui::Checkbox("Show undrawn", &S.ShowUndrawn);
+	ImGui::Checkbox(DevText("Show undrawn"), &S.ShowUndrawn);
 	ImGui::SameLine();
-	ImGui::Checkbox("Edited only##toolbar", &S.OnlyEdited);
+	ImGui::Checkbox(DevText("Edited only##toolbar"), &S.OnlyEdited);
 
 	const float FooterHeight = ImGui::GetTextLineHeightWithSpacing() + 2.0f;
 	float PanelsHeight = ImGui::GetContentRegionAvail().y - FooterHeight;
@@ -5555,7 +5700,9 @@ void UIDebugger::Render()
 	ImGui::SameLine();
 
 	ImGui::BeginChild("##ui_debug_inspector", ImVec2(0.0f, PanelsHeight), ImGuiChildFlags_Borders);
-	DrawInspector();
+	ImGui::BeginDisabled(Locked(S.Selected));
+    DrawInspector();
+    ImGui::EndDisabled();
 	ImGui::EndChild();
 
 	if (S.Status[0] != 0 && ImGui::GetTime() < S.StatusUntil)
@@ -5580,7 +5727,11 @@ void UIDebugger::Render()
 	if (ImGui::BeginPopup("##ui_debug_canvas_ctx"))
 	{
 		if (S.ContextMenuWindow != nullptr && IsAlive(S.ContextMenuWindow))
-			DrawWidgetContextMenu(S.ContextMenuWindow);
+		{
+            ImGui::BeginDisabled(Locked(S.ContextMenuWindow));
+            DrawWidgetContextMenu(S.ContextMenuWindow);
+            ImGui::EndDisabled();
+        }
 		ImGui::EndPopup();
 	}
 
@@ -5590,6 +5741,12 @@ void UIDebugger::Render()
 	DrawHistoryWindow();
 
 	DrawOverlay(MousePos);
+    auto temp=S.PendingDetach;
+    S.PendingDetach=nullptr;
+    if(temp && S.TemporaryChildren.count(temp) && EditableChild(temp))
+    {
+        S.Selected=temp->GetParent();S.Selected->DetachChild(temp);
+    }
 }
 
 #endif
