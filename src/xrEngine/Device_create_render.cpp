@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "ImGuiLanguage.h"
 
 #include "../xrCore/_std_extensions.h"
 #include "imgui_impl_sdl3.h"
@@ -113,9 +114,9 @@ bool CRenderDevice::InitRenderDevice(ERHI_API_LAYER API)
 
 		if (ImGui::BeginMainMenuBar()) 
 		{
-			if (ImGui::BeginMenu("File"))
+			if (ImGui::BeginMenu(DevText("File")))
 			 {
-				if (ImGui::MenuItem("Exit", "")) 
+				if (ImGui::MenuItem(DevText("Exit"), ""))
 				{
 					g_pEventManager->Event.Defer("KERNEL:disconnect");
 					g_pEventManager->Event.Defer("KERNEL:quit");
@@ -124,48 +125,48 @@ bool CRenderDevice::InitRenderDevice(ERHI_API_LAYER API)
 				ImGui::EndMenu();
 			}
 
-			if (ImGui::BeginMenu("View")) {
-				ImGui::MenuItem("Actor InfoPortions", nullptr, &States[static_cast<u8>(EditorUI::ActorInfos)]);
-				ImGui::MenuItem("Scenes Viewer", nullptr, &States[static_cast<u8>(EditorUI::ScenesViewer)]);
+			if (ImGui::BeginMenu(DevText("View"))) {
+				ImGui::MenuItem(DevText("Actor InfoPortions"), nullptr, &States[static_cast<u8>(EditorUI::ActorInfos)]);
+				ImGui::MenuItem(DevText("Scenes Viewer"), nullptr, &States[static_cast<u8>(EditorUI::ScenesViewer)]);
 
 				// TODO: Необходима доработка, лог выводится некорректно
-				//ImGui::MenuItem("Console", nullptr, &States[static_cast<u8>(EditorUI::CmdConsole)]);
+				//ImGui::MenuItem(DevText("Console"), nullptr, &States[static_cast<u8>(EditorUI::CmdConsole)]);
 				
-				ImGui::MenuItem("Console variables", nullptr, &States[static_cast<u8>(EditorUI::CmdVars)]);
+				ImGui::MenuItem(DevText("Console variables"), nullptr, &States[static_cast<u8>(EditorUI::CmdVars)]);
 				
 				// TODO: Необходима доработка
-				// ImGui::MenuItem("Effectors", nullptr, &States[static_cast<u8>(EditorUI::CameraEffectors)]);
+				// ImGui::MenuItem(DevText("Effectors"), nullptr, &States[static_cast<u8>(EditorUI::CameraEffectors)]);
 
 				ImGui::EndMenu();
 			}
 
-			if (ImGui::BeginMenu("Game"))
+			if (ImGui::BeginMenu(DevText("Game")))
 			{
 				const bool CanOpenSpawnManager = g_pGameLevel && g_pGameLevel->bReady && g_pGameLevel->CurrentEntity();
-				ImGui::MenuItem("Spawn Manager", nullptr, &States[static_cast<u8>(EditorUI::Game_SpawnManager)], CanOpenSpawnManager);
-				ImGui::MenuItem("Weapon Manager", nullptr, &States[static_cast<u8>(EditorUI::Game_WeaponManager)]);
-				ImGui::MenuItem("Search Manager", nullptr, &States[static_cast<u8>(EditorUI::Game_SearchManager)]);
+				ImGui::MenuItem(DevText("Spawn Manager"), nullptr, &States[static_cast<u8>(EditorUI::Game_SpawnManager)], CanOpenSpawnManager);
+				ImGui::MenuItem(DevText("Weapon Manager"), nullptr, &States[static_cast<u8>(EditorUI::Game_WeaponManager)]);
+				ImGui::MenuItem(DevText("Search Manager"), nullptr, &States[static_cast<u8>(EditorUI::Game_SearchManager)]);
 
 
-				//ImGui::MenuItem("Time Manager", nullptr, &States[static_cast<u8>(EditorUI::Game_TimeManager)]);
-				ImGui::MenuItem("Hud Adjust", nullptr, &States[static_cast<u8>(EditorUI::Game_HudAdjustManager)]);
-				ImGui::MenuItem("Hud Adjust (Legacy)", nullptr, &States[static_cast<u8>(EditorUI::HudAdjust)]);
-				ImGui::MenuItem("3rd Adjust", nullptr, &States[static_cast<u8>(EditorUI::Game_3rdAdjust)]);
-				ImGui::MenuItem("3D Icons Adjust", nullptr, &States[static_cast<u8>(EditorUI::Game_3DIconAdjust)]);
-				ImGui::MenuItem("Actor Animations", nullptr, &States[static_cast<u8>(EditorUI::Game_ActorAnimations)]);
-				ImGui::MenuItem("Level Inspector", nullptr, &States[static_cast<u8>(EditorUI::LevelInspector)]);
-				ImGui::MenuItem("Demo record", nullptr, &States[static_cast<u8>(EditorUI::Game_DemoRecord)]);
-				if (ImGui::BeginMenu("Editors##InGame"))
+				//ImGui::MenuItem(DevText("Time Manager"), nullptr, &States[static_cast<u8>(EditorUI::Game_TimeManager)]);
+				ImGui::MenuItem(DevText("Hud Adjust"), nullptr, &States[static_cast<u8>(EditorUI::Game_HudAdjustManager)]);
+				ImGui::MenuItem(DevText("Hud Adjust (Legacy)"), nullptr, &States[static_cast<u8>(EditorUI::HudAdjust)]);
+				ImGui::MenuItem(DevText("3rd Adjust"), nullptr, &States[static_cast<u8>(EditorUI::Game_3rdAdjust)]);
+				ImGui::MenuItem(DevText("3D Icons Adjust"), nullptr, &States[static_cast<u8>(EditorUI::Game_3DIconAdjust)]);
+				ImGui::MenuItem(DevText("Actor Animations"), nullptr, &States[static_cast<u8>(EditorUI::Game_ActorAnimations)]);
+				ImGui::MenuItem(DevText("Level Inspector"), nullptr, &States[static_cast<u8>(EditorUI::LevelInspector)]);
+				ImGui::MenuItem(DevText("Demo record"), nullptr, &States[static_cast<u8>(EditorUI::Game_DemoRecord)]);
+				if (ImGui::BeginMenu(DevText("Editors##InGame")))
 				{
-				ImGui::MenuItem("Weather Editor", nullptr, &States[static_cast<u8>(EditorUI::Weather)]);
-				ImGui::MenuItem("Car Editor", nullptr, &States[static_cast<u8>(EditorUI::Tools_CarEditor)]);
-				ImGui::MenuItem("PPE Editor", nullptr, &States[static_cast<u8>(EditorUI::Tools_PostProcessEffectorEditor)]);
+				ImGui::MenuItem(DevText("Weather Editor"), nullptr, &States[static_cast<u8>(EditorUI::Weather)]);
+				ImGui::MenuItem(DevText("Car Editor"), nullptr, &States[static_cast<u8>(EditorUI::Tools_CarEditor)]);
+				ImGui::MenuItem(DevText("PPE Editor"), nullptr, &States[static_cast<u8>(EditorUI::Tools_PostProcessEffectorEditor)]);
 				ImGui::SetItemTooltip("Post-Process Effector");
 
-					ImGui::MenuItem("Texture Editor", nullptr, &States[static_cast<u8>(EditorUI::Tools_TextureEditor)]);
-					ImGui::MenuItem("Quest Debugger", nullptr, &States[static_cast<u8>(EditorUI::Tools_QuestEditor)]);
+					ImGui::MenuItem(DevText("Texture Editor"), nullptr, &States[static_cast<u8>(EditorUI::Tools_TextureEditor)]);
+					ImGui::MenuItem(DevText("Quest Debugger"), nullptr, &States[static_cast<u8>(EditorUI::Tools_QuestEditor)]);
 					ImGui::MenuItem("OMF", nullptr, &States[static_cast<u8>(EditorUI::Tools_OMFEditor)]);
-					ImGui::MenuItem("Input", nullptr, &States[static_cast<u8>(EditorUI::Tools_InputManager)]);
+					ImGui::MenuItem(DevText("Input"), nullptr, &States[static_cast<u8>(EditorUI::Tools_InputManager)]);
 
 					ImGui::EndMenu();
 				}
@@ -173,20 +174,20 @@ bool CRenderDevice::InitRenderDevice(ERHI_API_LAYER API)
 				ImGui::EndMenu();
 			}
 
-			if (ImGui::BeginMenu("Debug"))
+			if (ImGui::BeginMenu(DevText("Debug")))
 			{
-				ImGui::MenuItem("UI Debug", nullptr, &States[static_cast<u8>(EditorUI::UI_General)]);
-				ImGui::MenuItem("Shader Debug", nullptr, &States[static_cast<u8>(EditorUI::Shaders)]);
-				ImGui::MenuItem("Render Debug", nullptr, &States[static_cast<u8>(EditorUI::DebugDraw)]);
-				ImGui::MenuItem("ECS Viewer", nullptr, &States[static_cast<u8>(EditorUI::ECSViewer)]);
-				ImGui::MenuItem("SVG Storage Viewer Debug", nullptr, &States[static_cast<u8>(EditorUI::Tools_RenderDebug_SVGStorageViewer)]);
+				ImGui::MenuItem(DevText("UI Debug"), nullptr, &States[static_cast<u8>(EditorUI::UI_General)]);
+				ImGui::MenuItem(DevText("Shader Debug"), nullptr, &States[static_cast<u8>(EditorUI::Shaders)]);
+				ImGui::MenuItem(DevText("Render Debug"), nullptr, &States[static_cast<u8>(EditorUI::DebugDraw)]);
+				ImGui::MenuItem(DevText("ECS Viewer"), nullptr, &States[static_cast<u8>(EditorUI::ECSViewer)]);
+				ImGui::MenuItem(DevText("SVG Storage Viewer Debug"), nullptr, &States[static_cast<u8>(EditorUI::Tools_RenderDebug_SVGStorageViewer)]);
 			#if defined(IXRAY_PROFILER)
-				if (ImGui::MenuItem("Optick Start Capture"))
+				if (ImGui::MenuItem(DevText("Optick Start Capture")))
 				{
 					PROF_START_CAPTURE();
 				}
 
-				if (ImGui::MenuItem("Optick Stop Capture"))
+				if (ImGui::MenuItem(DevText("Optick Stop Capture")))
 				{
 					PROF_STOP_CAPTURE();
 
@@ -206,10 +207,10 @@ bool CRenderDevice::InitRenderDevice(ERHI_API_LAYER API)
 				ImGui::EndMenu();
 			}
 
-			if (ImGui::BeginMenu("Scripting"))
+			if (ImGui::BeginMenu(DevText("Scripting")))
 			{
-				ImGui::MenuItem("Lua: Run code", nullptr, &States[static_cast<u8>(EditorUI::LuaCodespace)]);
-				ImGui::MenuItem("Lua: Attach to VSCode", nullptr, &States[static_cast<u8>(EditorUI::LuaDebug)]);
+				ImGui::MenuItem(DevText("Lua: Run code"), nullptr, &States[static_cast<u8>(EditorUI::LuaCodespace)]);
+				ImGui::MenuItem(DevText("Lua: Attach to VSCode"), nullptr, &States[static_cast<u8>(EditorUI::LuaDebug)]);
 
 
 				ImGui::EndMenu();
@@ -217,7 +218,7 @@ bool CRenderDevice::InitRenderDevice(ERHI_API_LAYER API)
 
 			ImGuiTools::DrawMenu();
 
-			ImGui::MenuItem("Click `Alt`");
+			ImGui::MenuItem(DevText("Click `Alt`"));
 			ImGui::EndMainMenuBar();
 		}
 

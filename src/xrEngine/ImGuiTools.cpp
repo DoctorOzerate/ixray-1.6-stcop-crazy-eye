@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "ImGuiLanguage.h"
 #include "ImGuiTools.h"
 #include "ImGuiManager.h"
 
@@ -6,6 +7,7 @@
 #include <imgui_internal.h>
 #include <imgui_user.h>
 
+#include "ImGuiLanguage.inl"
 ENGINE_API bool g_ui_show_red_debug_text = false;
 
 namespace
@@ -54,6 +56,7 @@ namespace
 
 void ImGuiTools::DrawMenu()
 {
+	DrawEditorLanguage();
 	if (!ImGui::BeginMenu("ImGui"))
 	{
 		return;
@@ -61,38 +64,38 @@ void ImGuiTools::DrawMenu()
 
 	ImGui::TextDisabled("Dear ImGui %s", IMGUI_VERSION);
 
-	ImGui::MenuItem("Demo window", nullptr, &ShowDemo);
-	ImGui::MenuItem("Metrics / Debugger", nullptr, &ShowMetrics);
-	ImGui::MenuItem("Style Editor", nullptr, &ShowStyleEditor);
-	ImGui::MenuItem("ID Stack Tool", nullptr, &ShowIDStack);
-	ImGui::MenuItem("Debug Log", nullptr, &ShowDebugLog);
-	ImGui::MenuItem("About ImGui", nullptr, &ShowAbout);
+	ImGui::MenuItem(DevText("Demo window"), nullptr, &ShowDemo);
+	ImGui::MenuItem(DevText("Metrics / Debugger"), nullptr, &ShowMetrics);
+	ImGui::MenuItem(DevText("Style Editor"), nullptr, &ShowStyleEditor);
+	ImGui::MenuItem(DevText("ID Stack Tool"), nullptr, &ShowIDStack);
+	ImGui::MenuItem(DevText("Debug Log"), nullptr, &ShowDebugLog);
+	ImGui::MenuItem(DevText("About ImGui"), nullptr, &ShowAbout);
 
 	ImGui::Separator();
 
-	ImGui::MenuItem("Performance overlay", nullptr, &ShowPerformance);
+	ImGui::MenuItem(DevText("Performance overlay"), nullptr, &ShowPerformance);
 
-	ImGui::MenuItem("Show red debug text (errors, alerts, stats, animations)", nullptr, &g_ui_show_red_debug_text);
+	ImGui::MenuItem(DevText("Show red debug text (errors, alerts, stats, animations)"), nullptr, &g_ui_show_red_debug_text);
 	ImGui::SetItemTooltip("Red debug overlays: log errors like '! attempt to use non-existent INFOPORTION', perf alerts, Client/Server stats and MSTATE animation info. Off by default.");
 
-	if (ImGui::BeginMenu("Theme"))
+	if (ImGui::BeginMenu(DevText("Theme")))
 	{
-		if (ImGui::MenuItem("Editor (default)", nullptr, ThemeIndex == 0))
+		if (ImGui::MenuItem(DevText("Editor (default)"), nullptr, ThemeIndex == 0))
 		{
 			ApplyTheme(0);
 		}
 
-		if (ImGui::MenuItem("Red", nullptr, ThemeIndex == 1))
+		if (ImGui::MenuItem(DevText("Red"), nullptr, ThemeIndex == 1))
 		{
 			ApplyTheme(1);
 		}
 
-		if (ImGui::MenuItem("ImGui Dark", nullptr, ThemeIndex == 2))
+		if (ImGui::MenuItem(DevText("ImGui Dark"), nullptr, ThemeIndex == 2))
 		{
 			ApplyTheme(2);
 		}
 
-		if (ImGui::MenuItem("ImGui Light", nullptr, ThemeIndex == 3))
+		if (ImGui::MenuItem(DevText("ImGui Light"), nullptr, ThemeIndex == 3))
 		{
 			ApplyTheme(3);
 		}
@@ -102,12 +105,12 @@ void ImGuiTools::DrawMenu()
 
 	float NewScale = FontScale;
 
-	if (ImGui::SliderFloat("UI scale", &NewScale, 0.75f, 2.0f, "%.2f"))
+	if (ImGui::SliderFloat(DevText("UI scale"), &NewScale, 0.75f, 2.0f, "%.2f"))
 	{
 		ApplyFontScale(NewScale);
 	}
 
-	if (ImGui::MenuItem("Reset UI scale", nullptr, false, !fsimilar(FontScale, 1.0f)))
+	if (ImGui::MenuItem(DevText("Reset UI scale"), nullptr, false, !fsimilar(FontScale, 1.0f)))
 	{
 		ApplyFontScale(1.0f);
 	}
@@ -115,7 +118,7 @@ void ImGuiTools::DrawMenu()
 	ImGuiIO& IO = ImGui::GetIO();
 
 	bool KeyboardNav = (IO.ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) != 0;
-	if (ImGui::MenuItem("Keyboard navigation", nullptr, &KeyboardNav))
+	if (ImGui::MenuItem(DevText("Keyboard navigation"), nullptr, &KeyboardNav))
 	{
 		if (KeyboardNav)
 		{
@@ -128,7 +131,7 @@ void ImGuiTools::DrawMenu()
 	}
 
 	bool Docking = (IO.ConfigFlags & ImGuiConfigFlags_DockingEnable) != 0;
-	if (ImGui::MenuItem("Docking", nullptr, &Docking))
+	if (ImGui::MenuItem(DevText("Docking"), nullptr, &Docking))
 	{
 		if (Docking)
 		{
@@ -142,17 +145,17 @@ void ImGuiTools::DrawMenu()
 
 	ImGui::Separator();
 
-	if (ImGui::MenuItem("Save layout (imgui.ini)"))
+	if (ImGui::MenuItem(DevText("Save layout (imgui.ini)")))
 	{
 		ImGui::SaveIniSettingsToDisk(IO.IniFilename);
 	}
 
-	if (ImGui::MenuItem("Reload layout"))
+	if (ImGui::MenuItem(DevText("Reload layout")))
 	{
 		ImGui::LoadIniSettingsFromDisk(IO.IniFilename);
 	}
 
-	if (ImGui::MenuItem("Reset layout"))
+	if (ImGui::MenuItem(DevText("Reset layout")))
 	{
 		ImGui::LoadIniSettingsFromMemory("", 0);
 	}
