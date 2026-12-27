@@ -12,6 +12,8 @@ namespace KosterJournalHud
 {
 class JournalInk
 {
+	// Scale written entries and inserts together. The index has its own layout.
+	static constexpr float TextScale = .5f;
 	struct Face { u16 v[3]; };
 	struct Tex { u16 u,v; };
 	struct Anchor { Fvector pos; u32 bone; };
@@ -224,7 +226,7 @@ public:
 			{
 				// Leave room for the thumb at the bottom of the left page.
 				const float margin = row == 4 ? .175f : .10f;
-				const float size = std::min(pen ? .086f : .078f, (inside ? .56f : .89f - margin) / width);
+				const float size = TextScale * std::min(pen ? .086f : .078f, (inside ? .56f : .89f - margin) / width);
 				float x = inside ? .5f - width * size * .5f : margin;
 				for (u8 c : line)
 				{
@@ -263,7 +265,7 @@ public:
 		constexpr float sizes[] = {.078f, .081f, .077f, .074f};
 		const bool pen = !title && face == 5;
 		const auto* metrics = pen ? handwriting : widths[font];
-		const float factor = document ? std::clamp((style / 10) % 100, 14, 26) / 18.f : 1.f;
+		const float factor = TextScale * (document ? std::clamp((style / 10) % 100, 14, 26) / 18.f : 1.f);
 		const float size = (title ? .092f : pen ? .084f : sizes[font]) * factor;
 		const float lineHeight = (pen ? .054f : 1.f / 22) * factor;
 		const float left = document ? .117f : title ? .09f : .098f;
@@ -430,7 +432,7 @@ public:
 			{
 				float width = 0;
 				for (u8 c : footer) width += widths[0][c] / 64.f;
-				const float size = std::min(.06f, .64f / std::max(width, .01f));
+				const float size = TextScale * std::min(.06f, .64f / std::max(width, .01f));
 				float x = .5f - width * size * .5f;
 				for (u8 c : footer)
 				{
