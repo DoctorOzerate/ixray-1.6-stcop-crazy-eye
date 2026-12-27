@@ -742,8 +742,10 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	return					true;
 }
 
+namespace KosterDM { void Reset(); }
 void CActor::net_Destroy	()
 {
+	if (this == g_actor) KosterDM::Reset();
 	ResetActorControl();
 	SetControllerSuicideAllowed(true);
 	ControllerPreparingStartTime = 0;

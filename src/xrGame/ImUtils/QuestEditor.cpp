@@ -1,4 +1,6 @@
 #include "StdAfx.h"
+#include "../../xrEngine/ImGuiLanguage.h"
+#include "../../xrCore/DebuggerSearch.h"
 
 #include "../Level.h"
 #include "../GamePersistent.h"
@@ -24,6 +26,19 @@
 
 #include <algorithm>
 #include <cctype>
+#include <map>
+#include <set>
+#include <ctime>
+#include <atomic>
+#include "../map_manager.h"
+#include "../map_location.h"
+#include "game_graph.h"
+#include "level_graph.h"
+void jump_level(const Fvector&,u32,GameGraph::_GRAPH_ID,const Fvector&);
+#include "../../xrCore/FullCommandLine.h"
+#include "../Inventory.h"
+#include "../alife_object_registry.h"
+#include "xrServer_Objects_ALife_Monsters.h"
 
 namespace
 {
@@ -82,13 +97,6 @@ namespace
 		}
 	}
 
-	xr_string ToLower(xr_string Text)
-	{
-		for (char& Character : Text)
-			Character = static_cast<char>(std::tolower(static_cast<unsigned char>(Character)));
-		return Text;
-	}
-
 	xr_string Trim(const char* Text)
 	{
 		if (Text == nullptr)
@@ -105,11 +113,11 @@ namespace
 		return xr_string(Start, static_cast<u32>(End - Start));
 	}
 
-	bool ContainsIgnoreCase(const xr_string& Text, const xr_string& LowerNeedle)
+	bool ContainsIgnoreCase(const xr_string& Text, const xr_string& Needle)
 	{
-		if (LowerNeedle.empty())
+		if (Needle.empty())
 			return true;
-		return ToLower(Text).find(LowerNeedle) != xr_string::npos;
+		return DebuggerSearch::Contains(Text.c_str(), Needle.c_str());
 	}
 
 	// Dear ImGui only speaks UTF-8, while the game keeps most strings in CP1251.
@@ -199,7 +207,9 @@ namespace
 
 		try
 		{
-			CInifile Ini(kTaskManagerConfigPath, true, true, false);
+			string_path configPath{};
+            FS.update_path(configPath, "$game_config$", kTaskManagerConfigPath);
+            CInifile Ini(configPath, true, true, false);
 
 			for (const CInifile::Sect& Section : Ini.sections())
 			{
@@ -339,8 +349,18 @@ struct SQuestAction
 	xr_string Details;  // text of the confirmation bar
 };
 
+// Level loading can construct a new registry at the same address on a loader thread.
+static std::atomic<unsigned> questRegistryGeneration{0};
+#ifdef DEBUG_DRAW
+void QuestDebuggerNewRegistry()
+{
+    ++questRegistryGeneration;
+}
+#endif
+
 struct CImGuiQuestEditor
 {
+    unsigned observedRegistry = 0;
 	enum class ETab : u8
 	{
 		Tasks,
@@ -399,8 +419,13 @@ struct CImGuiQuestEditor
 		StatusExpiresAt = static_cast<float>(ImGui::GetTime()) + 15.0f;
 	}
 
+#include "QuestLab.inl"
+#include "QuestTravel.inl"
+
 	void ResetSelection()
 	{
+        lab = QuestLab{};
+        travel=Travel{};
 		SelectedTaskId = nullptr;
 		SelectedObjective = ROOT_TASK_OBJECTIVE;
 		HasPending = false;
@@ -693,14 +718,14 @@ struct CImGuiQuestEditor
 			ImGui::TextColored(kTextWarningColor, "Confirm action");
 			ImGui::TextWrapped("%s", Pending.Details.c_str());
 
-			if (ImGui::Button("Apply##QuestPendingAction"))
+			if (ImGui::Button(DevText("Apply##QuestPendingAction")))
 			{
 				Queued.push_back(Pending);
 				Pending = SQuestAction{};
 				HasPending = false;
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("Cancel##QuestPendingAction"))
+			if (ImGui::Button(DevText("Cancel##QuestPendingAction")))
 			{
 				Pending = SQuestAction{};
 				HasPending = false;
@@ -727,22 +752,22 @@ struct CImGuiQuestEditor
 	// ---------------------------------------------------------------------
 	// Tasks tab
 
-	bool TaskMatchesFilter(CGameTask* Task, const xr_string& LowerNeedle) const
+	bool TaskMatchesFilter(CGameTask* Task, const xr_string& Needle) const
 	{
-		if (LowerNeedle.empty())
+		if (Needle.empty())
 			return true;
 
-		if (ContainsIgnoreCase(Task->m_ID.c_str(), LowerNeedle))
+		if (ContainsIgnoreCase(Task->m_ID.c_str(), Needle))
 			return true;
-		if (ContainsIgnoreCase(Localize(Task->m_Title), LowerNeedle))
+		if (ContainsIgnoreCase(Localize(Task->m_Title), Needle))
 			return true;
-		if (ContainsIgnoreCase(Localize(Task->m_Description), LowerNeedle))
+		if (ContainsIgnoreCase(Localize(Task->m_Description), Needle))
 			return true;
 
 		const u16 ObjectiveCount = Task->GetObjectivesCount();
 		for (u16 i = 1; i < ObjectiveCount; ++i)
 		{
-			if (ContainsIgnoreCase(Localize(Task->Objective(i).m_Description), LowerNeedle))
+			if (ContainsIgnoreCase(Localize(Task->Objective(i).m_Description), Needle))
 				return true;
 		}
 
@@ -752,13 +777,13 @@ struct CImGuiQuestEditor
 	void DrawTaskFilters(const u32 StateCounts[3], const u32 Showing, const u32 Total)
 	{
 		ImGui::SetNextItemWidth(-1.0f);
-		ImGui::InputTextWithHint("##QuestTaskFilter", "Search id, title, description or objective text", TaskFilter, IM_ARRAYSIZE(TaskFilter));
+		ImGui::InputTextWithHint("##QuestTaskFilter", DevText("Search id, title, description or objective text"), TaskFilter, IM_ARRAYSIZE(TaskFilter));
 
-		ImGui::Checkbox("In progress##QuestStateFilter", &ShowInProgress);
+		ImGui::Checkbox(DevText("In progress##QuestStateFilter"), &ShowInProgress);
 		ImGui::SameLine();
-		ImGui::Checkbox("Completed##QuestStateFilter", &ShowCompleted);
+		ImGui::Checkbox(DevText("Completed##QuestStateFilter"), &ShowCompleted);
 		ImGui::SameLine();
-		ImGui::Checkbox("Failed##QuestStateFilter", &ShowFailed);
+		ImGui::Checkbox(DevText("Failed##QuestStateFilter"), &ShowFailed);
 
 		const char* TypeLabels[] = { "All types", "Storyline", "Additional", "Insignificant" };
 		const int TypeLabelIndex = TypeFilter >= 0 && TypeFilter < 3 ? TypeFilter + 1 : 0;
@@ -774,12 +799,12 @@ struct CImGuiQuestEditor
 			ImGui::EndCombo();
 		}
 		ImGui::SameLine();
-		ImGui::Checkbox("Active only##QuestTaskFilter", &OnlyActive);
+		ImGui::Checkbox(DevText("Active only##QuestTaskFilter"), &OnlyActive);
 
 		ImGui::Text("Showing %u of %u  (in progress %u, completed %u, failed %u)", Showing, Total,
 			StateCounts[eTaskStateInProgress], StateCounts[eTaskStateCompleted], StateCounts[eTaskStateFail]);
 		ImGui::SameLine();
-		if (ImGui::SmallButton("Reset filters##QuestTaskFilter"))
+		if (ImGui::SmallButton(DevText("Reset filters##QuestTaskFilter")))
 		{
 			TaskFilter[0] = '\0';
 			ShowInProgress = true;
@@ -804,7 +829,7 @@ struct CImGuiQuestEditor
 				++StateCounts[StateIndex];
 		}
 
-		const xr_string Needle = ToLower(Trim(TaskFilter));
+		const xr_string Needle = Trim(TaskFilter);
 		xr_vector<CGameTask*> Matching;
 		Matching.reserve(Tasks.size());
 
@@ -836,7 +861,7 @@ struct CImGuiQuestEditor
 
 		if (Matching.empty())
 		{
-			ImGui::TextDisabled("No tasks match the current filters.");
+			ImGui::TextDisabled(DevText("No tasks match the current filters."));
 			return;
 		}
 
@@ -846,9 +871,9 @@ struct CImGuiQuestEditor
 		if (ImGui::BeginTable("##QuestTaskTable", 3, TableFlags, ImVec2(0.0f, -1.0f)))
 		{
 			ImGui::TableSetupScrollFreeze(0, 1);
-			ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 112.0f);
-			ImGui::TableSetupColumn("Task id", ImGuiTableColumnFlags_WidthStretch, 1.15f);
-			ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+			ImGui::TableSetupColumn(DevText("State"), ImGuiTableColumnFlags_WidthFixed, 112.0f);
+			ImGui::TableSetupColumn(DevText("Task id"), ImGuiTableColumnFlags_WidthStretch, 1.15f);
+			ImGui::TableSetupColumn(DevText("Title"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
 			ImGui::TableHeadersRow();
 
 			for (CGameTask* Task : Matching)
@@ -915,12 +940,12 @@ struct CImGuiQuestEditor
 
 			if (bKnown)
 			{
-				if (ImGui::SmallButton("Revoke##QuestConditionInfo"))
+				if (ImGui::SmallButton(DevText("Revoke##QuestConditionInfo")))
 					RequestAction(MakeInfoAction(false, Info.c_str()));
 			}
 			else if (bDefined)
 			{
-				if (ImGui::SmallButton("Grant##QuestConditionInfo"))
+				if (ImGui::SmallButton(DevText("Grant##QuestConditionInfo")))
 					RequestAction(MakeInfoAction(true, Info.c_str()));
 			}
 			else
@@ -994,10 +1019,10 @@ struct CImGuiQuestEditor
 		ImGui::SameLine();
 		ImGui::TextUnformatted(Task->m_ID.c_str());
 		ImGui::SameLine();
-		if (ImGui::SmallButton("Copy id##QuestTask"))
+		if (ImGui::SmallButton(DevText("Copy id##QuestTask")))
 			ImGui::SetClipboardText(Task->m_ID.c_str());
 		ImGui::SameLine();
-		if (ImGui::SmallButton("Copy report##QuestTask"))
+		if (ImGui::SmallButton(DevText("Copy report##QuestTask")))
 			CopyTaskReport(Task);
 
 		ImGui::TextColored(TaskStateColor(State), "%s", TaskStateName(State));
@@ -1042,15 +1067,15 @@ struct CImGuiQuestEditor
 		}
 
 		ImGui::Spacing();
-		ImGui::SeparatorText("Objectives");
+		ImGui::SeparatorText(DevText("Objectives"));
 		ImGui::TextDisabled("Select a row to inspect and change that objective. #0 is the task itself.");
 
 		if (ImGui::BeginTable("##QuestObjectives", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings))
 		{
 			ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 28.0f);
-			ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 96.0f);
-			ImGui::TableSetupColumn("Act", ImGuiTableColumnFlags_WidthFixed, 34.0f);
-			ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn(DevText("State"), ImGuiTableColumnFlags_WidthFixed, 96.0f);
+			ImGui::TableSetupColumn(DevText("Act"), ImGuiTableColumnFlags_WidthFixed, 34.0f);
+			ImGui::TableSetupColumn(DevText("Text"), ImGuiTableColumnFlags_WidthStretch);
 			ImGui::TableHeadersRow();
 
 			for (u16 i = 0; i < ObjectivesCount; ++i)
@@ -1112,14 +1137,14 @@ struct CImGuiQuestEditor
 		}
 		else
 		{
-			ImGui::TextDisabled("No map location on this objective.");
+			ImGui::TextDisabled(DevText("No map location on this objective."));
 		}
 
 		if (Objective.m_article_id.size())
 			ImGui::TextDisabled("Article: %s", Objective.m_article_id.c_str());
 
 		ImGui::Spacing();
-		ImGui::SeparatorText("Conditions and effects");
+		ImGui::SeparatorText(DevText("Conditions and effects"));
 
 		const xr_vector<shared_str>& CompleteInfos = Objective.GetCompleteInfos();
 		const xr_vector<shared_str>& FailInfos = Objective.GetFailInfos();
@@ -1130,7 +1155,7 @@ struct CImGuiQuestEditor
 			Helper.m_s_lua_functions_on_complete.empty() && Helper.m_s_lua_functions_on_fail.empty() &&
 			Objective.GetInfosOnComplete().empty() && Objective.GetInfosOnFail().empty())
 		{
-			ImGui::TextDisabled("No conditions or effects are defined for this objective.");
+			ImGui::TextDisabled(DevText("No conditions or effects are defined for this objective."));
 		}
 		else
 		{
@@ -1148,25 +1173,25 @@ struct CImGuiQuestEditor
 		ImGui::Separator();
 		ImGui::TextDisabled("Debug state for the selected objective (normal game callbacks run):");
 
-		if (ImGui::Button("Complete##QuestObjective"))
+		if (ImGui::Button(DevText("Complete##QuestObjective")))
 			RequestAction(MakeStateAction(Task, SelectedObjective, eTaskStateCompleted));
 		ImGui::SameLine();
-		if (ImGui::Button("Fail##QuestObjective"))
+		if (ImGui::Button(DevText("Fail##QuestObjective")))
 			RequestAction(MakeStateAction(Task, SelectedObjective, eTaskStateFail));
 		ImGui::SameLine();
-		if (ImGui::Button("Set In progress##QuestObjective"))
+		if (ImGui::Button(DevText("Set In progress##QuestObjective")))
 			RequestAction(MakeStateAction(Task, SelectedObjective, eTaskStateInProgress));
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(ObjectiveState != eTaskStateInProgress);
-		if (ImGui::Button("Force check##QuestObjective"))
+		if (ImGui::Button(DevText("Force check##QuestObjective")))
 			RequestAction(MakeCheckAction(Task, SelectedObjective));
 		ImGui::SetItemTooltip("Call UpdateState() for this objective now.");
 		ImGui::EndDisabled();
 
 		const bool bCanActivate = Task->GetTaskState() == eTaskStateInProgress && ObjectiveState == eTaskStateInProgress;
 		ImGui::BeginDisabled(!bCanActivate);
-		if (ImGui::Button("Make active##QuestObjective"))
+		if (ImGui::Button(DevText("Make active##QuestObjective")))
 			RequestAction(MakeActiveAction(Task, SelectedObjective));
 		ImGui::SetItemTooltip("Make this task/objective active for the HUD and map pointer (task and objective must be In progress).");
 		ImGui::EndDisabled();
@@ -1213,7 +1238,7 @@ struct CImGuiQuestEditor
 
 		ImGui::Text("Actor knows %u info portions.", static_cast<unsigned>(KnownInfos.size()));
 
-		ImGui::SeparatorText("Give an info portion by id");
+		ImGui::SeparatorText(DevText("Give an info portion by id"));
 		ImGui::SetNextItemWidth(360.0f);
 		ImGui::InputTextWithHint("##QuestNewInfoId", "info portion id (for example: zat_b14_learn_about_strange_occurrence)", NewInfoId, IM_ARRAYSIZE(NewInfoId));
 		ImGui::SameLine();
@@ -1226,7 +1251,7 @@ struct CImGuiQuestEditor
 		const bool bCanAdd = bEntered && bDefined && !bAlreadyKnown;
 
 		ImGui::BeginDisabled(!bCanAdd);
-		if (ImGui::Button("Give info##QuestNewInfo"))
+		if (ImGui::Button(DevText("Give info##QuestNewInfo")))
 			RequestAction(MakeInfoAction(true, EnteredId.c_str()));
 		ImGui::EndDisabled();
 
@@ -1240,11 +1265,11 @@ struct CImGuiQuestEditor
 			ImGui::TextColored(kTextSuccessColor, "\"%s\" is defined in configs. Granting runs its script actions.", EnteredId.c_str());
 
 		ImGui::Spacing();
-		ImGui::SeparatorText("Known info portions");
+		ImGui::SeparatorText(DevText("Known info portions"));
 		ImGui::SetNextItemWidth(360.0f);
-		ImGui::InputTextWithHint("##QuestKnownInfoFilter", "Filter known info portions by id", InfoFilter, IM_ARRAYSIZE(InfoFilter));
+		ImGui::InputTextWithHint("##QuestKnownInfoFilter", DevText("Filter known info portions by id"), InfoFilter, IM_ARRAYSIZE(InfoFilter));
 
-		const xr_string Needle = ToLower(Trim(InfoFilter));
+		const xr_string Needle = Trim(InfoFilter);
 		xr_vector<const INFO_DATA*> Matching;
 		Matching.reserve(KnownInfos.size());
 		for (const INFO_DATA& Info : KnownInfos)
@@ -1271,8 +1296,8 @@ struct CImGuiQuestEditor
 		if (ImGui::BeginTable("##QuestKnownInfoTable", 3, TableFlags, ImVec2(0.0f, -1.0f)))
 		{
 			ImGui::TableSetupScrollFreeze(0, 1);
-			ImGui::TableSetupColumn("Info portion id", ImGuiTableColumnFlags_WidthStretch);
-			ImGui::TableSetupColumn("Received", ImGuiTableColumnFlags_WidthFixed, 160.0f);
+			ImGui::TableSetupColumn(DevText("Info portion id"), ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn(DevText("Received"), ImGuiTableColumnFlags_WidthFixed, 160.0f);
 			ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 72.0f);
 			ImGui::TableHeadersRow();
 
@@ -1289,7 +1314,7 @@ struct CImGuiQuestEditor
 				ImGui::TextUnformatted(GameTimeText(Info->receive_time).c_str());
 
 				ImGui::TableSetColumnIndex(2);
-				if (ImGui::SmallButton("Revoke##QuestKnownInfo"))
+				if (ImGui::SmallButton(DevText("Revoke##QuestKnownInfo")))
 					RequestAction(MakeInfoAction(false, Info->info_id.c_str()));
 
 				ImGui::PopID();
@@ -1309,23 +1334,28 @@ struct CImGuiQuestEditor
 
 		ImGui::TextWrapped("Task templates come from %s (including its #include files). Giving a template calls Lua task_manager.get_task_manager():give_task(id) - the normal dynamic quest path: the task, its target, Lua checks and rewards are set up by task_manager.", kTaskManagerConfigPath);
 
-		if (ImGui::Button("Reload templates##QuestTemplates"))
+		if (ImGui::Button(DevText("Reload templates##QuestTemplates")))
 			ReloadTemplates();
 		ImGui::SameLine();
-		if (ImGui::Button("Clear filter##QuestTemplates"))
+		if (ImGui::Button(DevText("Clear filter##QuestTemplates")))
 			TemplateFilter[0] = '\0';
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(360.0f);
-		ImGui::InputTextWithHint("##QuestTemplateFilter", "Search template id, title, description or target", TemplateFilter, IM_ARRAYSIZE(TemplateFilter));
+		ImGui::InputTextWithHint("##QuestTemplateFilter", DevText("Search template id, title, description or target"), TemplateFilter, IM_ARRAYSIZE(TemplateFilter));
 
 		if (!TemplatesError.empty())
 			ImGui::TextColored(kStateFailedColor, "%s", TemplatesError.c_str());
 
-		const xr_string Needle = ToLower(Trim(TemplateFilter));
+		const xr_string Needle = Trim(TemplateFilter);
 		xr_vector<const SQuestTemplate*> Matching;
 		Matching.reserve(Templates.size());
 		for (const SQuestTemplate& Template : Templates)
 		{
+			if (Needle.empty())
+			{
+				Matching.push_back(&Template);
+				continue;
+			}
 			const xr_string TemplateTitle = Template.Title.empty() ? xr_string() : Localize(shared_str(Template.Title.c_str()));
 			const xr_string TemplateDescription = Template.Description.empty() ? xr_string() : Localize(shared_str(Template.Description.c_str()));
 			if (ContainsIgnoreCase(Template.Id, Needle) || ContainsIgnoreCase(TemplateTitle, Needle) ||
@@ -1340,7 +1370,7 @@ struct CImGuiQuestEditor
 			if (Templates.empty())
 				ImGui::TextDisabled("Template list is empty. Check the error above or press \"Reload templates\".");
 			else
-				ImGui::TextDisabled("No templates match the filter.");
+				ImGui::TextDisabled(DevText("No templates match the filter."));
 			return;
 		}
 
@@ -1350,11 +1380,11 @@ struct CImGuiQuestEditor
 		if (ImGui::BeginTable("##QuestTemplatesTable", 6, TableFlags, ImVec2(0.0f, -1.0f)))
 		{
 			ImGui::TableSetupScrollFreeze(0, 1);
-			ImGui::TableSetupColumn("Template id", ImGuiTableColumnFlags_WidthStretch, 1.25f);
-			ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-			ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 76.0f);
-			ImGui::TableSetupColumn("Prio", ImGuiTableColumnFlags_WidthFixed, 44.0f);
-			ImGui::TableSetupColumn("In task list", ImGuiTableColumnFlags_WidthFixed, 150.0f);
+			ImGui::TableSetupColumn(DevText("Template id"), ImGuiTableColumnFlags_WidthStretch, 1.25f);
+			ImGui::TableSetupColumn(DevText("Title"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+			ImGui::TableSetupColumn(DevText("Type"), ImGuiTableColumnFlags_WidthFixed, 76.0f);
+			ImGui::TableSetupColumn(DevText("Prio"), ImGuiTableColumnFlags_WidthFixed, 44.0f);
+			ImGui::TableSetupColumn(DevText("In task list"), ImGuiTableColumnFlags_WidthFixed, 150.0f);
 			ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 64.0f);
 			ImGui::TableHeadersRow();
 
@@ -1395,7 +1425,7 @@ struct CImGuiQuestEditor
 
 				ImGui::TableSetColumnIndex(5);
 				ImGui::BeginDisabled(Existing != nullptr);
-				if (ImGui::SmallButton("Give##QuestTemplate"))
+				if (ImGui::SmallButton(DevText("Give##QuestTemplate")))
 					RequestAction(MakeTemplateAction(*Template));
 				ImGui::SetItemTooltip(Existing != nullptr ? "Already in the actor's task list." : "Call task_manager:give_task(id).");
 				ImGui::EndDisabled();
@@ -1412,15 +1442,50 @@ struct CImGuiQuestEditor
 
 	void Render()
 	{
-		if (!g_pGameLevel || Actor() == nullptr || !ai().get_alife() || g_pClsidManager == nullptr)
+		// Actor() asserts in single player during level creation and teardown.
+        if (!g_pGameLevel || !ai().get_alife() || !g_pClsidManager ||
+            (IsGameTypeSingle() ? g_actor == nullptr : Actor() == nullptr))
 			return;
 
 		CGameTaskManager* TaskManager = Manager();
 		if (TaskManager == nullptr)
 			return;
 
+        const auto generation = questRegistryGeneration.load();
+        if (generation != observedRegistry || Level().GetGameTime() < lab.time)
+        {
+            ResetSelection();
+            observedRegistry = generation;
+            StatusText.clear();
+        }
+        ObserveTasks(TaskManager);
+        const bool smoke = Core.ParamsData.test(ECoreParams::autotest) && strstr(FullCommandLine(), "-debugger_smoke");
+        if (smoke && !lab.smokeStarted)
+        {
+            lab.smokeStarted = true;
+            Engine.External.EditorStates[static_cast<u8>(EditorUI::UI_General)] = true;
+            RefreshTravel();
+            unsigned counts[6]{};
+            for(auto& d:travel.rows) ++counts[d.kind];
+            Msg("~ [quest-test] destinations %u markers %u NPC %u smart %u other %u graph %u",unsigned(travel.rows.size()),counts[1],counts[2],counts[3],counts[4],counts[5]);
+            IndexStart(TaskManager);
+            Msg("~ [quest-test] tasks %u, templates %u, files %u",unsigned(lab.last.size()),unsigned(Templates.size()),unsigned(lab.files.size()));
+        }
+        const bool running = lab.cursor < lab.files.size();
+        IndexStep();
+        if (smoke && running && lab.cursor == lab.files.size())
+        {
+            unsigned grants=0, edges=0, items=0;
+            for (auto& row : lab.facts)
+            {
+                grants+=unsigned(row.second.grants.size());
+                edges+=unsigned(row.second.edges.size());
+                items+=unsigned(row.second.items.size());
+            }
+            Msg("~ [quest-test] indexed %u files, skipped %u, grants %u, edges %u, items %u",unsigned(lab.cursor),unsigned(lab.failed),grants,edges,items);
+        }
 		ImGui::SetNextWindowSize(ImVec2(1240.0f, 800.0f), ImGuiCond_FirstUseEver);
-		if (!ImGui::Begin("Quest Debugger", &Engine.External.EditorStates[static_cast<u8>(EditorUI::Tools_QuestEditor)]))
+		if (!ImGui::Begin(DevText("Quest Debugger"), &Engine.External.EditorStates[static_cast<u8>(EditorUI::Tools_QuestEditor)]))
 		{
 			ImGui::End();
 			ExecuteQueued();
@@ -1445,11 +1510,11 @@ struct CImGuiQuestEditor
 			TaskManager->IsMultipleTask() ? "on" : "off");
 
 		ImGui::SameLine();
-		const float ConfirmWidth = ImGui::CalcTextSize("Confirm actions").x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+		const float ConfirmWidth = ImGui::CalcTextSize(DevText("Confirm actions")).x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
 		const float RemainingWidth = ImGui::GetContentRegionAvail().x;
 		if (RemainingWidth > ConfirmWidth)
 			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + RemainingWidth - ConfirmWidth);
-		ImGui::Checkbox("Confirm actions", &ConfirmActions);
+		ImGui::Checkbox(DevText("Confirm actions"), &ConfirmActions);
 		ImGui::SetItemTooltip("Ask before applying state, info or template changes. When off, actions apply at the end of the current frame.");
 
 		ImGui::Spacing();
@@ -1462,27 +1527,37 @@ struct CImGuiQuestEditor
 
 		if (ImGui::BeginTabBar("##QuestDebuggerTabs"))
 		{
-			if (ImGui::BeginTabItem("Tasks"))
+			if (ImGui::BeginTabItem(DevText("Tasks")))
 			{
 				ActiveTab = ETab::Tasks;
 				DrawTasksTab(TaskManager);
 				ImGui::EndTabItem();
 			}
 
-			if (ImGui::BeginTabItem("Info portions"))
+			if (ImGui::BeginTabItem(DevText("Info portions")))
 			{
 				ActiveTab = ETab::InfoPortions;
 				DrawInfoTab();
 				ImGui::EndTabItem();
 			}
 
-			if (ImGui::BeginTabItem("Task templates"))
+			if (ImGui::BeginTabItem(DevText("Task templates")))
 			{
 				ActiveTab = ETab::Templates;
 				DrawTemplatesTab(TaskManager);
 				ImGui::EndTabItem();
 			}
 
+            if(ImGui::BeginTabItem(DevText("Quest tools"), nullptr, smoke && running ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
+            {
+                DrawTaskTools(TaskManager);
+                ImGui::EndTabItem();
+            }
+            if(ImGui::BeginTabItem(DevText("Teleports"),nullptr,smoke && !running ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
+            {
+                DrawTravel();
+                ImGui::EndTabItem();
+            }
 			ImGui::EndTabBar();
 		}
 

@@ -38,8 +38,15 @@ bool task_prio_pred(const SGameTaskKey& k1, const SGameTaskKey& k2)
 	return k1.getGameTask() && k2.getGameTask() && k1.getGameTask()->m_priority > k2.getGameTask()->m_priority;
 }
 
+#ifdef DEBUG_DRAW
+void QuestDebuggerNewRegistry();
+#endif
+
 CGameTaskManager::CGameTaskManager()
 {
+#ifdef DEBUG_DRAW
+    QuestDebuggerNewRegistry();
+#endif
 	m_gametasks_wrapper			= new CGameTaskWrapper();
 	m_gametasks_wrapper->registry().init(0);// actor's id
 	m_flags.zero				();

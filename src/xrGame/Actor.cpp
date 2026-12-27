@@ -1803,6 +1803,8 @@ CArmorBase* CActor::GetVisorArmor() const
 }
 
 #include "game_sv_mp.h"
+#include "KosterDotmarks.inl"
+
 void CActor::UpdateCL()
 {
 	PROF_EVENT("CActor UpdateCL");
@@ -2146,6 +2148,10 @@ void CActor::UpdateCL()
 		ClearInteractionTarget();
 	}
 	
+	if (g_koster_dotmarks_enabled && KosterDM::Update(this, Aim, Target, TargetItem, DirectPickupItem,
+		TargetItem && (DirectPickupItem || CanSelectPickupItem(*TargetItem)), TargetBox && !TargetBox->closed()))
+		pPickup->SetPickupMode(true);
+	if (!g_koster_dotmarks_enabled && this == g_actor) KosterDM::Reset();
 	PickupModeUpdate(DirectPickupItem, Aim);
 	Check_for_AutoPickUp();
 

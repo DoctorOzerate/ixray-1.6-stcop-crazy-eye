@@ -121,6 +121,9 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 
 			bool just_before_destroy		= !P.r_eof() && P.r_u8();
 			bool dont_create_shell			= (type==GE_TRADE_SELL) || just_before_destroy;
+			// Level teardown can queue a second reject after the item was detached.
+			if (!Level().bReady && type == GE_OWNERSHIP_REJECT && !Obj->H_Parent())
+				break;
 			Obj->SetTmpPreDestroy			(just_before_destroy);
 			
 			CGameObject* GO = Obj->cast_game_object();

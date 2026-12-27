@@ -1,6 +1,7 @@
 extern bool g_koster_dotmarks_enabled;
 extern bool g_koster_block_use;
 #include "StdAfx.h"
+namespace KosterDM { bool Begin(int key, bool pad); void Release(int key, bool pad); }
 #include "Actor.h"
 #include "PickupManager.h"
 #include "Torch.h"
@@ -270,6 +271,7 @@ void CActor::IR_OnKeyboardPress(int dik)
 	}
 	break;
 	case kUSE:
+		if (this == g_actor && KosterDM::Begin(dik, false)) break;
 		ActorUse();
 		UpdatePickupMode();
 		break;
@@ -375,6 +377,7 @@ void CActor::IR_OnMouseWheel(int direction)
 
 void CActor::IR_OnKeyboardRelease(int dik)
 {
+	if (this == g_actor) KosterDM::Release(dik, false);
 	auto bind = get_binded_action(dik);
 	if (hud_adj_mode && pInput->iGetAsyncKeyState(SDL_SCANCODE_LSHIFT))
 	{
@@ -1122,6 +1125,7 @@ void CActor::IR_GamepadKeyPress(int id)
 	{
 		case kUSE:
 		{
+			if (this == g_actor && KosterDM::Begin(id, true)) break;
 			ActorUse();
 			UpdatePickupMode();
 			break;
@@ -1266,6 +1270,7 @@ void CActor::IR_GamepadKeyPress(int id)
 
 void CActor::IR_GamepadKeyRelease(int id)
 {
+	if (this == g_actor) KosterDM::Release(id, true);
 	auto bind = get_binded_action(id);
 	
 	if (Remote())
@@ -1408,7 +1413,7 @@ void CActor::IR_GamepadKeyHold(int id)
 	
 		case kUSE:
 		{
-			UpdatePickupMode();
+			if (!g_koster_dotmarks_enabled) UpdatePickupMode();
 			break;
 		}
 	}

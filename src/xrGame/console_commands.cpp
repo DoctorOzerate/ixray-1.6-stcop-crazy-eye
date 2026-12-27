@@ -166,6 +166,7 @@ extern int g_autosaves_interval;
 // KOSTER: глобальный переключатель "меток в воздухе" (Настройки -> вкладка "Игра")
 bool g_koster_dotmarks_enabled = true;
 bool g_koster_dotmarks_distance = false;
+bool g_koster_contact_portraits = true;
 
 // KOSTER: Placeable Campfires — настройки (окно «Опции мода»)
 float g_koster_cf_radius = 3.0f;
@@ -3087,6 +3088,7 @@ void CCC_RegisterCommands()
 	CMD4(CCC_Integer, "g_autosaves_interval", &g_autosaves_interval, 1, 120);
 
 	// KOSTER: "Метки взаимодействия в воздухе" (Настройки -> вкладка "Игра")
+	CMD2(CCC_Boolean, "koster_contact_portraits", &g_koster_contact_portraits);
 	CMD2(CCC_Boolean, "koster_dotmarks", &g_koster_dotmarks_enabled);
 	CMD2(CCC_Boolean, "koster_dotmarks_distance", &g_koster_dotmarks_distance);
 
