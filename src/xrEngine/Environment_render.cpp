@@ -38,10 +38,16 @@ void CEnvironment::RenderClouds()
 	m_pRender->RenderClouds(*this);
 }
 
+// Screen-space lens flares ignore HUD depth. A close reading surface
+// can occlude them for this frame without changing weather or sun lighting.
+ENGINE_API u32 hudReadingFrame = u32(-1);
+
 void CEnvironment::RenderFlares()
 {
 	if (0 == g_pGameLevel && !Device.IsEditorMode())
 		return;
+
+	if (hudReadingFrame == Device.dwFrame) return;
 
 	// 1
 	eff_LensFlare->Render(false, true, true);

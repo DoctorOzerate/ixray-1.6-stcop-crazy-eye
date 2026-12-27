@@ -4,6 +4,8 @@
 #include "../Include/xrRender/UIRender.h"
 #include "KosterJournal.h"
 
+extern ENGINE_API u32 hudReadingFrame;
+
 // Only the ink is dynamic. The book and live hands are ordinary skinned HUD
 // visuals. The layout binds each glyph to the same triangles as book.ogf.
 namespace KosterJournalHud

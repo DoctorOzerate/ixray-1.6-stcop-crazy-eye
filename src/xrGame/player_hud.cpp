@@ -1794,6 +1794,7 @@ void player_hud::render_hud()
 {
 	if (KosterJournalHud::Active() && m_model)
 	{
+		hudReadingFrame = Device.dwFrame;
 		::Render->set_Transform(&m_transform);
 		::Render->add_Visual(m_model->dcast_RenderVisual(), true);
 		KosterJournalHud::book->render();
