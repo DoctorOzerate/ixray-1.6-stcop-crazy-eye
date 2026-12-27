@@ -190,7 +190,8 @@ static bool JournalInput(int key, int action, bool pressed)
 	{
 	case SDL_SCANCODE_LEFT: command = -1; break;
 	case SDL_SCANCODE_RIGHT: command = 1; break;
-	case SDL_SCANCODE_TAB: case MOUSE_2: command = 2; break;
+	case SDL_SCANCODE_TAB: command = 2; break;
+	case MOUSE_2: command = 6; break;
 	case SDL_SCANCODE_UP: command = -4; break;
 	case SDL_SCANCODE_DOWN: command = 4; break;
 	case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case MOUSE_1: command = 5; break;

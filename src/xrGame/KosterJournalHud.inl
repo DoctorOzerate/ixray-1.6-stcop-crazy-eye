@@ -27,6 +27,7 @@ class JournalInk
 	};
 	Page pages[4]{};
 	u8 widths[4][256]{};
+	u8 handwriting[256]{};
 	struct GlyphPoint
 	{
 		float x, y, a, b;
@@ -68,6 +69,12 @@ public:
 			return true;
 		};
 		ready=read();
+		std::copy_n(widths[0], 256, handwriting);
+		if (auto* metrics = FS.r_open("$game_meshes$", "dynamics\\devices\\kt_journal\\caveat.widths"))
+		{
+			if (metrics->length() == 256) metrics->r(handwriting, 256);
+			FS.r_close(metrics);
+		}
 		FS.r_close(file);
 		if (ready) shader=CUITextureMaster::CreateTextureShader("ui\\journal_fonts", "hud_journal_ink");
 		return ready && shader->inited();
@@ -75,9 +82,9 @@ public:
 
 	// Clip each glyph to its paper triangles once, in UV space. Its barycentric
 	// coordinates remain valid as the sheet rolls over and reverses direction.
-	void Stamp(int page, int font, u8 code, float x, float y, float size, int tint = -1)
+	void Stamp(int page, int font, u8 code, float x, float y, float size, int tint = -1, float height = 0.f)
 	{
-		const float h = size * .704f;
+		const float h = height > 0.f ? height : size * .704f;
 		const auto range = pages[page];
 		for (u32 id = range.first; id < range.first + range.count; ++id)
 		{
@@ -141,6 +148,11 @@ public:
 				for (int k : {0, i, i + 1})
 				{
 					const auto p = poly[k];
+					if (tint >= 5 && tint <= 11)
+					{
+						ink[id].push_back({p.a, p.b, (p.x-x)/size, (p.y-y)/h, u8(tint)});
+						continue;
+					}
 					ink[id].push_back({p.a, p.b, ((code % 16) * 64 + .5f + 63 * (p.x - x) / size) / 2048.f, ((code / 16) * 64 + .5f + 63 * (p.y - y) / h) / 2048.f, u8(tint >= 0 ? tint : (page == 0 || page == 3) ? 255 : 32 + 64 * font)});
 				}
 			}
@@ -185,6 +197,47 @@ public:
 		}
 	}
 
+	// The insert is clipped into the same deforming triangles as the ink.
+	// Keep its caption and the title outside the image rectangle.
+	void LayoutInsert(int page, const char* text, int style)
+	{
+		std::string str(text);
+		size_t start = 0;
+		constexpr float rows[] = {.064f, .145f, .49f, .572f, .825f};
+		for (int row = 0; row < 5; ++row)
+		{
+			const auto end = str.find('|', start);
+			const auto line = str.substr(start, end - start);
+			const bool inside = row == 2 || row == 3;
+			if (row == 2)
+			{
+				if (style == 13 || style == 14)
+					Stamp(page, 0, 0, .075f, .235f, .85f, style == 13 ? 8 : 11, .566f);
+				else Stamp(page, 0, 0, .084f, .247f, .832f, style - 5);
+			}
+			const int face = inside && style == 12 ? 3 : 0;
+			const bool pen = row == 4 || (inside && (style == 11 || style >= 13));
+			const auto* metrics = pen ? handwriting : widths[face];
+			float width = 0;
+			for (u8 c : line) width += metrics[c] / 64.f;
+			if (width > 0 && !(style == 10 && inside))
+			{
+				// Leave room for the thumb at the bottom of the left page.
+				const float margin = row == 4 ? .175f : .10f;
+				const float size = std::min(pen ? .086f : .078f, (inside ? .56f : .89f - margin) / width);
+				float x = inside ? .5f - width * size * .5f : margin;
+				for (u8 c : line)
+				{
+					if (c > 32) Stamp(page, face, c, x - .11f * size, rows[row], size,
+						pen ? 16 : inside ? 32 + 64 * face : 255);
+					x += size * metrics[c] / 64.f;
+				}
+			}
+			if (end == std::string::npos) break;
+			start = end + 1;
+		}
+	}
+
 	int LayoutPage(int page, const char* text, bool draw, int style)
 	{
 		if (!ready || page < 0 || page >= 4 || !text)
@@ -199,15 +252,30 @@ public:
 				ink[range.first + i].clear();
 			}
 		}
+		if (draw && style >= 10 && style <= 14) { LayoutInsert(page, text, style); return 0; }
 		if (draw && style == 4) { LayoutIndex(page, text); return 0; }
-		const bool title = page == 0 || page == 3;
-		const int font = title || !useInkShader ? 0 : std::clamp(style, 0, 3);
+		// Document styles pack point size, ink palette and face in decimal
+		// fields. PageLength and the actual mesh use the same line breaks.
+		const bool document = style >= 100;
+		const int face = document ? style % 10 : style;
+		const bool title = !document && (page == 0 || page == 3);
+		const int font = title || !useInkShader ? 0 : std::clamp(face, 0, 3);
 		constexpr float sizes[] = {.078f, .081f, .077f, .074f};
-		const float size = title ? .092f : sizes[font];
-		const float left = title ? .09f : .098f;
-		float x = left, y = .072f;
+		const bool pen = !title && face == 5;
+		const auto* metrics = pen ? handwriting : widths[font];
+		const float factor = document ? std::clamp((style / 10) % 100, 14, 26) / 18.f : 1.f;
+		const float size = (title ? .092f : pen ? .084f : sizes[font]) * factor;
+		const float lineHeight = (pen ? .054f : 1.f / 22) * factor;
+		const float left = document ? .117f : title ? .09f : .098f;
+		const float right = document ? .883f : .924f;
+		const float bottom = document ? .875f - size * .704f : .92f;
+		const int tint = document ? (pen ? 20 : 17 + 64 * font) + (style / 1000) % 3 : pen ? 16 : -1;
+		float x = left, y = document ? .101f : .072f;
+		if (draw && document)
+			Stamp(page, 0, 0, .017f, .027f, .966f, photoName[page].empty() ? 9 : 10, .946f);
 		const auto* cursor = reinterpret_cast<const u8*>(text);
-		for (; *cursor && y < .92f; ++cursor)
+		bool atStart = document;
+		for (; *cursor && y < bottom; ++cursor)
 		{
 			const u8 c = *cursor;
 			if (c == '\r')
@@ -220,7 +288,8 @@ public:
 				{
 					++cursor;
 				}
-				y += 1.f / 22;
+				if (atStart) continue;
+				y += lineHeight;
 				x = left;
 				continue;
 			}
@@ -229,29 +298,31 @@ public:
 				float word = 0;
 				for (auto it = cursor + 1; *it > 32 && word < 1; ++it)
 				{
-					word += size * widths[font][*it] / 64;
+					if (*it == '\\' && it[1] == 'n') break;
+					word += size * metrics[*it] / 64;
 				}
 				x += size * .22f;
-				if (x + word > .916f)
+				if (x + word > right - .008f)
 				{
 					x = left;
-					y += 1.f / 22;
+					y += lineHeight;
 				}
 				continue;
 			}
-			const float dx = size * widths[font][c] / 64;
-			if (x + dx > .924f)
+			atStart = false;
+			const float dx = size * metrics[c] / 64;
+			if (x + dx > right)
 			{
 				x = left;
-				y += 1.f / 22;
+				y += lineHeight;
 			}
-			if (y >= .92f)
+			if (y >= bottom)
 			{
 				break;
 			}
 			if (draw)
 			{
-				Stamp(page, font, c, x - size * .11f, y, size);
+				Stamp(page, font, c, x - size * .11f, y, size, tint);
 			}
 			x += dx;
 		}
@@ -268,6 +339,29 @@ public:
 		bool dirty = false;
 	};
 	PendingPage pending[4];
+	// Each surface owns its binding until its new text and pose are committed.
+	ui_shader photo[4];
+	std::string photoName[4];
+	bool BindPhoto(int slot, const std::string& path)
+	{
+		auto& name = photoName[slot];
+		if (name == path) return !name.empty();
+		if (!name.empty()) photo[slot]->destroy();
+		name.clear();
+		if (path.empty()) return false;
+		string_path file;
+		if (path.size() > 200 || path.front() == '\\' || path.find("..") != std::string::npos ||
+			path.find_first_of(":,|\r\n") != std::string::npos ||
+			!FS.exist(file, "$game_textures$", path.c_str(), ".dds"))
+		{
+			Msg("! [journal] Missing or invalid photo: %s", path.c_str());
+			return false;
+		}
+		photo[slot]->create("hud_journal_ink", path.c_str());
+		if (!photo[slot]->inited()) return false;
+		name = path;
+		return true;
+	}
 	int startingSide = -1;
 	void SetPage(int page, const char* text, int font)
 	{
@@ -300,7 +394,50 @@ public:
 		{
 			auto& page = pending[i];
 			if (!page.dirty) continue;
+			std::string path;
+			if (page.font == 10 || page.font >= 100)
+			{
+				const auto end = page.text.find('|');
+				if (end != std::string::npos)
+				{
+					path = page.text.substr(0, end);
+					page.text.erase(0, end + 1);
+				}
+			}
+			if (!BindPhoto(i, path) && page.font == 10)
+			{
+				// Preserve section and title if the photograph is unavailable.
+				const auto bar = page.text.find('|');
+				if (bar != std::string::npos)
+				{
+					page.text.resize(std::min(page.text.size(), page.text.find('|', bar + 1)));
+					page.text.replace(bar, 1, "\n\n");
+				}
+				page.font = 0;
+			}
+			std::string footer;
+			if (page.font >= 100)
+			{
+				const auto bar = page.text.find('|');
+				if (bar != std::string::npos)
+				{
+					footer = page.text.substr(0, bar);
+					page.text.erase(0, bar + 1);
+				}
+			}
 			LayoutPage(i, page.text.c_str(), true, page.font);
+			if (!footer.empty())
+			{
+				float width = 0;
+				for (u8 c : footer) width += widths[0][c] / 64.f;
+				const float size = std::min(.06f, .64f / std::max(width, .01f));
+				float x = .5f - width * size * .5f;
+				for (u8 c : footer)
+				{
+					if (c > 32) Stamp(i, 0, c, x, .88f, size, 255);
+					x += widths[0][c] * size / 64.f;
+				}
+			}
 			page.dirty = false;
 		}
 	}
@@ -315,7 +452,7 @@ public:
 			model->LL_GetBoneInstance(u16(v.bone)).mRenderTransform.transform_tiny(deformed[i],v.pos);
 		}
 		CommitPages();
-		UIRender->SetShader(*shader);
+		int bound = -2;
 		UIRender->CacheSetCullMode(ERHI_CULLMODE::NONE);
 		unsigned used=0;
 		for (size_t id=0; id<faces.size(); ++id)
@@ -326,6 +463,17 @@ public:
 			const auto& b=deformed[tri[1]];
 			const auto& c=deformed[tri[2]];
 			if (!FacingCamera(id)) continue;
+			int binding = -1;
+			for (int slot : {0, 1, 2, 3})
+				if (!photoName[slot].empty() && id >= pages[slot].first && id < pages[slot].first + pages[slot].count)
+					binding = slot;
+			if (bound != binding)
+			{
+				if (used) { UIRender->FlushPrimitive(); used = 0; }
+				if (binding < 0) UIRender->SetShader(*shader);
+				else UIRender->SetShader(*photo[binding]);
+				bound = binding;
+			}
 			// A resting leaf can be only 0.31 mm above the fixed sheet.
 			const float bias = id < pages[2].first ? .9998f : .99945f;
 			for (auto& v : ink[id])
