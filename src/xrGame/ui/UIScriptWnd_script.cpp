@@ -48,6 +48,7 @@ export_class script_register_ui_window1(export_class &&instance)
 		.def("AddCallback",		(void(BaseType::*)(const char*, s16, const luabind::functor<void>&, const luabind::object&))&BaseType::AddCallback)
 
 		.def("Register",		(void (BaseType::*)(CUIWindow*))&BaseType::Register)
+		.def("SetStopAnyMove",	&BaseType::SetStopAnyMove)
 		.def("Register",		(void (BaseType::*)(CUIWindow*,const char*))&BaseType::Register)
 		.def("GetStatic",		(CUIStatic * (BaseType::*)(const char*)) & BaseType::GetControl<CUIStatic>)
 		.def("GetEditBox",		(CUIEditBox * (BaseType::*)(const char*)) & BaseType::GetControl<CUIEditBox>)

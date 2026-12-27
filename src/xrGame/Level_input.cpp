@@ -50,9 +50,16 @@ extern	float	g_fTimeFactor;
 
 #define CURRENT_ENTITY()	(game?((IsGameTypeSingle()) ? CurrentEntity() : CurrentControlEntity()):nullptr)
 
+#include "KosterJournal.h"
 void CLevel::IR_OnMouseWheel( int direction )
 {
 	if(	g_bDisableAllInput	) return;
+
+	if (KosterJournalHud::Prepared() && !Device.Paused())
+	{
+		KosterJournalHud::Request(direction > 0 ? -4 : 4);
+		return;
+	}
 
 	/* avo: script callback */
 	if (g_actor) g_actor->callback(GameObject::eMouseWheel)(direction);
@@ -175,8 +182,40 @@ extern float g_separate_radius;
 #include "../xrEngine/string_table.h"
 #include "HUDManager.h"
 
+static bool JournalInput(int key, int action, bool pressed)
+{
+	if (!KosterJournalHud::Prepared() || Device.Paused()) return false;
+	int command = 0;
+	switch (key)
+	{
+	case SDL_SCANCODE_LEFT: command = -1; break;
+	case SDL_SCANCODE_RIGHT: command = 1; break;
+	case SDL_SCANCODE_TAB: case MOUSE_2: command = 2; break;
+	case SDL_SCANCODE_UP: command = -4; break;
+	case SDL_SCANCODE_DOWN: command = 4; break;
+	case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case MOUSE_1: command = 5; break;
+	}
+	if (command)
+	{
+		if (pressed) KosterJournalHud::Request(command);
+		return true;
+	}
+	switch (action)
+	{
+	case kFWD: case kBACK: case kL_STRAFE: case kR_STRAFE: case kCROUCH:
+	case kACCEL: case kSPRINT_TOGGLE: case kSCREENSHOT: case kPAUSE:
+		return false;
+	}
+	if (pressed)
+	{
+		if (key==SDL_SCANCODE_ESCAPE || action==kQUIT || action==kINVENTORY) KosterJournalHud::Request(3);
+	}
+	return true;
+}
+
 void CLevel::IR_OnKeyboardPress	(int key)
 {
+	if (JournalInput(key,get_binded_action(key,agAny),true)) return;
 	auto _curr = get_binded_action(key, agAny);
 	if (_curr != kNOTBINDED) {
 		if (is_block_action(static_cast<int>(_curr))) {
@@ -644,6 +683,7 @@ void CLevel::IR_OnKeyboardRelease(int key)
 
 void CLevel::IR_OnKeyboardHold(int key)
 {
+	if (JournalInput(key,get_binded_action(key,agAny),false)) return;
 	EGameActions bind = get_binded_action(key, agAny);
 	if (bind != kNOTBINDED)
 	{

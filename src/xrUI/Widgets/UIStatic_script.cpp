@@ -2,6 +2,7 @@
 #include "UIStatic.h"
 #include "UIAnimatedStatic.h"
 
+
 #include <luabind/luabind.hpp>
 
 using namespace luabind;
@@ -79,5 +80,5 @@ void CUIStatic::script_register(lua_State *L)
 		.def("SetTextComplexMode",	&CUIStatic::SetTextComplexMode)
 		.def("GetFont",				&CUIStatic::GetFont)
 		.def("SetTextOffset",		&CUIStatic::SetTextOffset)
-	];
+    ];
 }

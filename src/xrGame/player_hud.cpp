@@ -2,6 +2,7 @@
 #include "player_hud.h"
 #include "HudItem.h"
 #include "HudItemAnimator.h"
+#include "KosterJournalHud.inl"
 #include "Actor.h"
 #include "physic_item.h"
 #include "ActorEffector.h"
@@ -1580,6 +1581,7 @@ player_hud::player_hud(bool invert)
 
 player_hud::~player_hud()
 {
+	KosterJournalHud::Reset();
 	if (m_model)
 	{
 		IRenderVisual* v = m_model->dcast_RenderVisual();
@@ -1616,6 +1618,7 @@ void player_hud::load(const shared_str& player_hud_sect)
 	}
 
 	bool b_reload = (m_model != nullptr);
+	KosterJournalHud::Reset();
 
 	if(m_model)
 	{
@@ -1761,6 +1764,7 @@ void player_hud::load(const shared_str& player_hud_sect)
 
 bool player_hud::render_item_ui_query()
 {
+	if (KosterJournalHud::Active()) return m_model != nullptr;
 	bool res = false;
 	if(m_attached_items[0])
 		res |= m_attached_items[0]->render_item_ui_query();
@@ -1773,6 +1777,12 @@ bool player_hud::render_item_ui_query()
 
 void player_hud::render_item_ui()
 {
+	// Forward HUD pass owns the scene depth buffer and the near viewport.
+	if (KosterJournalHud::Active())
+	{
+		KosterJournalHud::Draw();
+		return;
+	}
 	if(m_attached_items[0])
 		m_attached_items[0]->render_item_ui();
 
@@ -1782,6 +1792,13 @@ void player_hud::render_item_ui()
 
 void player_hud::render_hud()
 {
+	if (KosterJournalHud::Active() && m_model)
+	{
+		::Render->set_Transform(&m_transform);
+		::Render->add_Visual(m_model->dcast_RenderVisual(), true);
+		KosterJournalHud::book->render();
+		return;
+	}
 	bool b_r0 = (m_attached_items[0] && m_attached_items[0]->need_renderable());
 	bool b_r1 = (m_attached_items[1] && m_attached_items[1]->need_renderable());
 	bool animatorPlaying = m_animator_item && m_animator_item->IsPlaying;
@@ -1976,6 +1993,23 @@ void angle_inertion(Fvector& c_hpb, const Fvector& t_hpb, float speed)
 
 void player_hud::update(const Fmatrix& cam_trans)
 {
+	if (KosterJournalHud::Active() && m_model)
+	{
+		// Hands and book share camera space. The item motion already contains
+		// the grip, so applying the weapon anchor again would double it.
+		const float aspect=float(Device.TargetWidth)/float(std::max(1u,u32(Device.TargetHeight)));
+		const float zoom=(70.f/36.f)*std::min(aspect,1.6f)/std::max(.001f,Device.mProject_hud._22);
+		KosterJournalHud::scale=zoom;
+		m_transform.invert(Device.mView_hud);
+		m_transform.i.mul(zoom);
+		m_transform.j.mul(zoom);
+		m_transformL.set(m_transform);
+		m_model->UpdateTracks();
+		m_model->dcast_PKinematics()->CalculateBones_Invalidate();
+		m_model->dcast_PKinematics()->CalculateBones(true);
+		KosterJournalHud::book->update(true);
+		return;
+	}
 	if(!m_attached_items[0] && !m_attached_items[1] && !m_animator_item)
 	{
 		m_transform.set(cam_trans);
@@ -3098,7 +3132,10 @@ void animator_item::update(bool bForce)
 	m_attach_offset.setHPB(ypr.x, ypr.y, ypr.z);
 	m_attach_offset.translate_over(m_item_attach[0]);
 
-	m_parent->calc_transform(0, m_attach_offset, m_item_transform);
+	if (this == KosterJournalHud::book)
+		m_item_transform.set(m_parent->GetTransform());
+	else
+		m_parent->calc_transform(0, m_attach_offset, m_item_transform);
 	m_upd_firedeps_frame = Device.dwFrame;
 
 	IKinematicsAnimated* ka = m_item->dcast_PKinematicsAnimated();
@@ -3119,7 +3156,7 @@ void animator_item::render()
 
 	::Render->set_Transform(&m_item_transform);
 	::Render->add_Visual(m_item->dcast_RenderVisual(), true);
-	if (CBurnAnimator* BurnAnimator = m_animator->cast_burn_animator())
+	if (CBurnAnimator* BurnAnimator = m_animator ? m_animator->cast_burn_animator() : nullptr)
 	{
 		BurnAnimator->RenderFlame();
 	}
@@ -3260,6 +3297,7 @@ bool animator_item::NeedMovementBlend()
 
 void player_hud::FingerCallback(CBoneInstance* B)
 {
+	if (KosterJournalHud::Active()) return;
 	const auto* Params = static_cast<const BoneCallbackParams*>(B->callback_param());
 	const Fvector& Angles = Params->Rotation;
 

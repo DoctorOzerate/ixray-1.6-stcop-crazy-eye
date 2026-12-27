@@ -191,7 +191,6 @@ void  CHUDManager::RenderUI()
 			}
 			pUIGame->Render();
 		}
-
 		m_pHUDTarget->Render();
 		UI().RenderFont				();
 	}

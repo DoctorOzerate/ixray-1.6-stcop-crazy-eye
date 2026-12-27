@@ -16,6 +16,7 @@ typedef CALLBACKS::iterator			CALLBACK_IT;
 
 private:
 			CALLBACKS			m_callbacks;
+			bool				m_stop_any_move = true;
 	virtual void				SendMessage			(CUIWindow* pWnd, s16 msg, void* pData = NULL);
 			SCallbackInfo*		NewCallback			();
 protected:
@@ -26,6 +27,8 @@ public:
 			void				Register			(CUIWindow* pChild, const char* name);
 								CUIDialogWndEx		();
 	virtual						~CUIDialogWndEx		();
+	virtual bool				StopAnyMove			()				{ return m_stop_any_move; }
+	void						SetStopAnyMove		(bool value)		{ m_stop_any_move = value; }
 			void				AddCallback			(const char* control_id, s16 event, const luabind::functor<void> &lua_function);
 			void				AddCallback			(const char* control_id, s16 event, const luabind::functor<void> &functor, const luabind::object &object);
 	virtual void				Update				();

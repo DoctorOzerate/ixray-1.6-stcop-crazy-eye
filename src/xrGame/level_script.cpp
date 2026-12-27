@@ -65,6 +65,17 @@
 
 using namespace luabind;
 
+#include "KosterJournal.h"
+static const char* ActiveHudHandsVisual()
+{
+	if (!g_player_hud || !g_player_hud->GetModel())
+		return "";
+	const auto& Section = g_player_hud->section_name();
+	if (!Section.size())
+		return "";
+	return READ_IF_EXISTS(pSettings, r_string, Section, "visual", "");
+}
+
 void show_legs(bool val)
 {
 	g_player_hud->m_show_legs += val ? 1 : -1;
@@ -1572,6 +1583,7 @@ Fvector2 World2Ui(Fvector pos, bool hud)
 }
 
 // KOSTER: id предмета (inventory item), на который реально смотрит прицел (HUD ray pick)
+luabind::object koster_dot_target();
 u16 koster_aim_item_id()
 {
     const SPickParam& Aim = HUD().GetCurrentRayPick();
@@ -2231,7 +2243,15 @@ void CLevel::script_register(lua_State *L)
 
 	module(L, "player_hud")
 	[
-		def("show_legs", &show_legs)
+		def("show_legs", &show_legs),
+		def("hands_visual", &ActiveHudHandsVisual),
+		def("journal_prepare", &KosterJournalHud::Prepare),
+		def("journal_prepared", &KosterJournalHud::Prepared),
+		def("journal_play", &KosterJournalHud::Play),
+		def("journal_end", &KosterJournalHud::Reset),
+		def("journal_set_page", &KosterJournalHud::SetPage),
+		def("journal_page_length", &KosterJournalHud::PageLength),
+		def("journal_command", &KosterJournalHud::TakeCommand)
 	];
 
 	module(L, "actor_stats")
@@ -2374,6 +2394,7 @@ void CLevel::script_register(lua_State *L)
 			def("current_language",		&current_language),
 			def("reload_language", &ReloadLanguage),
 			def("world2ui", &World2Ui),
+	def("koster_dot_target", &koster_dot_target),
 	def("koster_block_use", &koster_block_use_script),
 	def("koster_aim_item_id", &koster_aim_item_id),
 	def("koster_aim_target_id", &koster_aim_target_id),
